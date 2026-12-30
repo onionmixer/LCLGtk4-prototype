@@ -52,8 +52,9 @@ a few workarounds in the widgetset are keyed to GTK 4.6-era behavior.
   Wayland-native popup backend has not been designed yet.
 - A small number of items are inherent GTK4 backend limits (documented in the
   audit), e.g. `TFontDialog.fdApplyButton` (GtkFontChooserDialog has no apply
-  button) and font underline/strikeout round-trips (not part of
-  `PangoFontDescription`).
+  button), and choosing underline or strikeout in the font dialog (the GTK font
+  chooser has no such controls and `PangoFontDescription` does not carry them).
+  Controls and canvases do draw underlined and struck-out fonts.
 
 ## Layout
 
@@ -65,8 +66,15 @@ lazarus/components/             GTK4 support units: SynEdit (incl. CJK IME),
                                 VirtualTreeView, lclextensions, printers, ideintf
 lazarus/*.md                    implementation audit + per-widget validation docs
 lazarus/example_gtk4_*/         runtime validation example projects
-HANDOFF_NEXT_SESSION.md         development handoff notes
+tools/parity/                   test gates and the gtk4/qt5 behaviour matrix
+HANDOFF_NEXT_SESSION.md         present state and working method; start here
+LCL_GTK4_DEV.md                 architecture, building, testing, limits
+GTK4_LCL_RULES.md               implementation rules by topic
+TODO.md                         open items
+HISTORY_*.md                    records of past sessions
 ```
+
+Most of the documents in the top directory are in Korean.
 
 ## Building
 
