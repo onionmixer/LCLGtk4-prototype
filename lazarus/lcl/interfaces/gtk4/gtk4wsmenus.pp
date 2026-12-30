@@ -72,9 +72,11 @@ type
 
 { Helper: rebuild the GMenu model for a TMenu from the LCL TMenuItem tree }
 procedure Gtk4RebuildMenuModel(AMenu: TMenu);
+{ Does now what the idle callback of the deferred rebuilds would do. }
+procedure Gtk4FlushDeferredMenuRebuilds;
 
 implementation
-uses Types, gtk4widgets, gtk4objects;
+uses Types, LMessages, gtk4widgets, gtk4objects;
 
 { LCLKeyToGdkKeyval and ShiftStateToGdkMods are in gtk4procs.pas }
 
@@ -90,6 +92,17 @@ var
     list would spin the drain loop in Gtk4RebuildMenuModel forever. }
   Gtk4RetryRebuilds: TFPList = nil;
   Gtk4RetryTimerId: guint = 0;
+  { the lists Gtk4RebuildRetryCB took out of Gtk4RetryRebuilds and is working
+    through: one per running call (a second one runs if a rebuild ends up
+    in a nested main loop) }
+  Gtk4RetryBatches: TFPList = nil;
+  { The popover of that popup menu (icons and hint controllers are applied
+    to it again when one of its submenus is refilled while open). }
+  Gtk4ActivePopupWidget: PGtkWidget = nil;
+  { Set by every rebuild request. Gtk4SubMenuActionChangeState clears it
+    before it delivers the OnClick of a submenu that is opening and reads it
+    afterwards: did the handler change the menu? }
+  Gtk4MenuChangeSeen: Boolean = False;
 
 { True when any popover in W's subtree is currently mapped (an open
   menubar dropdown or submenu).  Rebuilding a menu model with remove_all
@@ -119,6 +132,7 @@ end;
 
 procedure Gtk4DeferredRebuildMenuModel(AMenu: TMenu); forward;
 procedure Gtk4ScheduleRebuildRetry(AMenu: TMenu); forward;
+function Gtk4MenuHasPendingRebuild(AMenu: TMenu): Boolean; forward;
 
 
 
@@ -229,6 +243,7 @@ var
 begin
   if AMenu = nil then
     Exit;
+  Gtk4MenuChangeSeen := True;
   if Gtk4PendingMenuRebuilds = nil then
     Gtk4PendingMenuRebuilds := TFPList.Create;
   for i := 0 to Gtk4PendingMenuRebuilds.Count - 1 do
@@ -238,6 +253,20 @@ begin
 end;
 
 { ---- Helper to find the GMenu and GSimpleActionGroup for a menu item ---- }
+
+{ The form a main menu is shown in: the one it was given to
+  (TCustomForm.SetMenu sets the menu's Parent) and whose Menu it is, as gtk2
+  takes it (gtk2wsmenus.pp, TGtk2WSMenu.CreateHandle). Not
+  the Owner: that may be a data module or the application, and a form may own
+  a second main menu that is not its Menu. }
+function Gtk4MainMenuForm(AMenu: TMenu): TCustomForm;
+begin
+  if (AMenu is TMainMenu) and (AMenu.Parent is TCustomForm)
+  and (TCustomForm(AMenu.Parent).Menu = AMenu) then
+    Result := TCustomForm(AMenu.Parent)
+  else
+    Result := nil;
+end;
 
 procedure GetMenuModelAndActionGroup(const AMenuItem: TMenuItem;
   out AModel: PGMenu; out AActionGroup: PGSimpleActionGroup);
@@ -251,9 +280,9 @@ begin
   AMenu := AMenuItem.GetParentMenu;
   if AMenu = nil then exit;
 
-  if (AMenu is TMainMenu) and (AMenu.Owner is TCustomForm) then
+  AForm := Gtk4MainMenuForm(AMenu);
+  if AForm <> nil then
   begin
-    AForm := TCustomForm(AMenu.Owner);
     if AForm.HandleAllocated then
     begin
       AWin := TGtk4Window(AForm.Handle);
@@ -268,6 +297,35 @@ begin
   end;
 end;
 
+procedure Gtk4SubMenuActionChangeState(action: PGSimpleAction;
+  value: PGVariant; {%H-}user_data: gpointer); cdecl; forward;
+
+{ The action GTK switches on while the submenu of AItem is shown, created on
+  first use and registered in the group. }
+function Gtk4EnsureSubMenuAction(AItem: TGtk4MenuItem;
+  AActionGroup: PGSimpleActionGroup): Boolean;
+var
+  AName: string;
+begin
+  Result := False;
+  if (AItem = nil) or (AActionGroup = nil) or (AItem.ActionName = '') then Exit;
+  AName := AItem.ActionName + '-sub';
+  if (AItem.FSubAction <> nil) and not Gtk4IsObject(PGObject(AItem.FSubAction)) then
+    AItem.FSubAction := nil;
+  if AItem.FSubAction = nil then
+  begin
+    AItem.FSubAction := g_simple_action_new_stateful(PgChar(AName), nil,
+      g_variant_new_boolean(False));
+    if AItem.FSubAction = nil then Exit;
+    g_object_set_data(PGObject(AItem.FSubAction), 'lcl-menuitem', AItem.MenuItem);
+    g_signal_connect_data(AItem.FSubAction, 'change-state',
+      TGCallback(@Gtk4SubMenuActionChangeState), nil, nil, G_CONNECT_DEFAULT);
+  end;
+  if g_action_map_lookup_action(PGActionMap(AActionGroup), PgChar(AName)) = nil then
+    g_action_map_add_action(PGActionMap(AActionGroup), PGAction(AItem.FSubAction));
+  Result := True;
+end;
+
 { ---- Recursively build a GMenu from LCL TMenuItem children ---- }
 
 procedure BuildMenuItems(AParentModel: PGMenu; AActionGroup: PGSimpleActionGroup;
@@ -278,6 +336,7 @@ var
   Item: TGtk4MenuItem;
   AMenuIcon: PGIcon;
   ASubMenu: PGMenu;
+  ASubItem: PGMenuItem;
   ASection: PGMenu;
   InSection: Boolean;
 begin
@@ -326,12 +385,45 @@ begin
     if Child.Count > 0 then
     begin
       { Item has children - create a submenu }
+      if AParent.HandleAllocated and (TObject(AParent.Handle) is TGtk4MenuItem) then
+        TGtk4MenuItem(AParent.Handle).FSubHasNested := True;
+      Item.FSubHasNested := False;
       ASubMenu := PGMenu(g_menu_new);
       BuildMenuItems(ASubMenu, AActionGroup, Child);
-      if InSection then
-        g_menu_append_submenu(ASection, PgChar(ReplaceAmpersandsWithUnderscores(Child.Caption)), PGMenuModel(ASubMenu))
-      else
-        g_menu_append_submenu(AParentModel, PgChar(ReplaceAmpersandsWithUnderscores(Child.Caption)), PGMenuModel(ASubMenu));
+      Item.SetSubMenuModel(ASubMenu);
+      ASubItem := g_menu_item_new_submenu(
+        PgChar(ReplaceAmpersandsWithUnderscores(Child.Caption)), PGMenuModel(ASubMenu));
+      if ASubItem <> nil then
+      begin
+        { "action": GTK takes the sensitivity of the entry from it (a
+          submenu entry is never activated: gtkmenusectionbox.c connects
+          'clicked' for plain entries only). Only the action of a plain
+          command - one with a state would turn the entry into a check or
+          radio entry. }
+        if (Item.Action <> nil) and (Item.ActionName <> '')
+        and (g_action_get_state_type(PGAction(Item.Action)) = nil) then
+          g_menu_item_set_attribute_value(ASubItem, 'action',
+            g_variant_new_string(PgChar('menu.' + Item.ActionName)));
+        { "submenu-action": GTK asks for the state True when it shows the
+          submenu and False when it hides it (gtkmenutrackeritem.c,
+          gtk_menu_tracker_item_request_submenu_shown) - the moment gtk2
+          and qt5 deliver the OnClick of an item that has a submenu. }
+        if Gtk4EnsureSubMenuAction(Item, AActionGroup) then
+          g_menu_item_set_attribute_value(ASubItem, 'submenu-action',
+            g_variant_new_string(PgChar('menu.' + Item.ActionName + '-sub')));
+        AMenuIcon := Gtk4CreateMenuIconFromMenuItem(Child);
+        try
+          if AMenuIcon <> nil then
+            g_menu_item_set_icon(ASubItem, AMenuIcon);
+        finally
+          Gtk4SafeUnref(PGObject(AMenuIcon));
+        end;
+        if InSection then
+          g_menu_append_item(ASection, ASubItem)
+        else
+          g_menu_append_item(AParentModel, ASubItem);
+        g_object_unref(PGObject(ASubItem));
+      end;
       Gtk4SafeUnref(PGObject(ASubMenu));
     end
     else
@@ -456,9 +548,24 @@ begin
   end;
 end;
 
+{ True when ARoot is the root item of a menu that is shown now: the Menu of a
+  form, or the popup menu that is open. Compares the pointer only. The rows
+  of a menu can outlive it for a moment (a main menu freed under its open
+  dropdown: Gtk4MenuHandleGoes), and their controllers still carry its root. }
+function Gtk4MenuHintRootShown(ARoot: Pointer): Boolean;
+var
+  i: Integer;
+begin
+  Result := True;
+  if (Gtk4ActivePopupMenu <> nil) and (Pointer(Gtk4ActivePopupMenu.Items) = ARoot) then Exit;
+  for i := 0 to Screen.CustomFormCount - 1 do
+    if (Screen.CustomForms[i].Menu <> nil)
+    and (Pointer(Screen.CustomForms[i].Menu.Items) = ARoot) then Exit;
+  Result := False;
+end;
+
 { Shared: resolve the controller's button to a TMenuItem and deliver its hint.
-  user_data is the owning TMenu's root TMenuItem (it outlives the button, so it
-  is safe here — destroying the menu destroys this button and its controller). }
+  user_data is the owning TMenu's root TMenuItem. }
 procedure Gtk4MenuHintDeliver(AController: PGtkEventController; user_data: gpointer);
 var
   W: PGtkWidget;
@@ -466,6 +573,8 @@ var
   Item: TMenuItem;
 begin
   if user_data = nil then
+    Exit;
+  if not Gtk4MenuHintRootShown(user_data) then
     Exit;
   W := gtk_event_controller_get_widget(AController);
   if W = nil then
@@ -543,6 +652,158 @@ begin
     Gtk4AttachMenuHintControllers(widget, TMenuItem(user_data));
 end;
 
+function gtk_widget_observe_controllers(widget: PGtkWidget): PGListModel; cdecl;
+  external LazGtk4_library name 'gtk_widget_observe_controllers';
+
+{ GtkPopoverMenuBar keeps a pointer to the item the pointer rests on
+  (active_item, set by the item's "enter") and does not drop it when the
+  model takes that item away (tracker_remove in gtkpopovermenubar.c only
+  unparents it): the next click or enter then reads the freed widget
+  (Gtk-CRITICAL gtk_widget_get_mapped ... GTK_IS_WIDGET). The bar forgets
+  the item in the "leave" handler of its own motion controller, when no
+  dropdown is open - which is the only state the model is rebuilt in. So
+  that "leave" is emitted before the items go. }
+procedure Gtk4MenuBarForgetActiveItem(ABar: PGtkWidget);
+var
+  AList: PGListModel;
+  i, n: guint;
+  ACtl: PGObject;
+begin
+  if (ABar = nil) or not Gtk4IsWidget(PGObject(ABar)) then Exit;
+  AList := gtk_widget_observe_controllers(ABar);
+  if AList = nil then Exit;
+  try
+    n := g_list_model_get_n_items(AList);
+    i := 0;
+    while i < n do
+    begin
+      ACtl := g_list_model_get_object(AList, i);
+      if ACtl <> nil then
+      begin
+        if g_type_check_instance_is_a(PGTypeInstance(ACtl), gtk_event_controller_motion_get_type) then
+          g_signal_emit_by_name(ACtl, 'leave', []);
+        g_object_unref(ACtl);
+      end;
+      Inc(i);
+    end;
+  finally
+    g_object_unref(PGObject(AList));
+  end;
+end;
+
+{ Fills the submenu of AItem again, in the GMenu its popover is showing.
+  Only that one model: the popover belongs to the entry in the model above
+  and stays; its rows are replaced. (The model of the whole menu must not be
+  rebuilt while a popover is open - see Gtk4DoRebuildMenuModel; that rebuild
+  stays postponed and runs when the menu has closed.) }
+procedure Gtk4RefillOpenSubMenu(AItem: TMenuItem);
+var
+  Item: TGtk4MenuItem;
+  AModel: PGMenu;
+  AActionGroup: PGSimpleActionGroup;
+  AMenu: TMenu;
+  AForm: TCustomForm;
+  ARoot: PGtkWidget;
+begin
+  if (AItem = nil) or not AItem.HandleAllocated then Exit;
+  if not (TObject(AItem.Handle) is TGtk4MenuItem) then Exit;
+  Item := TGtk4MenuItem(AItem.Handle);
+  if (Item.FSubMenu = nil) or not Gtk4IsObject(PGObject(Item.FSubMenu)) then Exit;
+  GetMenuModelAndActionGroup(AItem, AModel, AActionGroup);
+  if AActionGroup = nil then Exit;
+  AMenu := AItem.GetParentMenu;
+  { A popup menu shows its submenus as pages of one GtkStack, named by
+    their captions. Rows are built inside sections, and a section that goes
+    does not take the pages of the submenus in it along
+    (gtk_menu_section_box_remove_func looks at the removed row only): the
+    refill would add those pages a second time (Gtk-WARNING "duplicate child
+    name in GtkStack"). Such a submenu keeps its rows until the next popup;
+    the dropdowns of a menu bar own their submenu popovers and have no
+    such pages. }
+  if (Gtk4MainMenuForm(AMenu) = nil) and Item.FSubHasNested then Exit;
+  Item.FSubHasNested := False;
+  g_menu_remove_all(Item.FSubMenu);
+  BuildMenuItems(Item.FSubMenu, AActionGroup, AItem);
+
+  { the new rows: icons and hints, as after a full rebuild }
+  ARoot := nil;
+  AForm := Gtk4MainMenuForm(AMenu);
+  if AForm <> nil then
+  begin
+    if AForm.HandleAllocated then
+      ARoot := TGtk4Window(AForm.Handle).GetMenuBar;
+  end
+  else if (AMenu <> nil) and (AMenu = Gtk4ActivePopupMenu) then
+    ARoot := Gtk4ActivePopupWidget;
+  if (ARoot <> nil) and Gtk4IsWidget(PGObject(ARoot)) and (AMenu <> nil) then
+  begin
+    Gtk4ForceMenuIconsVisible(ARoot);
+    Gtk4AttachMenuHintControllers(ARoot, AMenu.Items);
+  end;
+end;
+
+{ 'change-state' of an item's submenu action: GTK is showing (True) or has
+  hidden (False) the submenu. Showing is when gtk2 ('activate' of the item)
+  and qt5 (aboutToShow) run the item's OnClick - applications fill or update
+  the submenu there. }
+procedure Gtk4SubMenuActionChangeState(action: PGSimpleAction;
+  value: PGVariant; {%H-}user_data: gpointer); cdecl;
+var
+  LCLMenuItem: TMenuItem;
+  AState: PGVariant;
+  WantShown, IsShown, SavedSeen, Changed: Boolean;
+  Msg: TLMessage;
+begin
+  if (action = nil) or (value = nil) then Exit;
+  if not Gtk4IsObject(PGObject(action)) then Exit;
+  WantShown := g_variant_get_boolean(value);
+  IsShown := False;
+  AState := g_action_get_state(PGAction(action));
+  if AState <> nil then
+  begin
+    IsShown := g_variant_get_boolean(AState);
+    g_variant_unref(AState);
+  end;
+  { GTK asks twice for one opening: the second request comes from inside
+    our set_state below (gtk_menu_tracker_opener_update) }
+  if WantShown = IsShown then Exit;
+
+  { the handler may free the item; its destructor clears the data (as in
+    Gtk4MenuActionChangeState) }
+  g_object_ref(PGObject(action));
+  try
+    if WantShown then
+    begin
+      LCLMenuItem := TMenuItem(g_object_get_data(PGObject(action), 'lcl-menuitem'));
+      if Assigned(LCLMenuItem) and not (csDestroying in LCLMenuItem.ComponentState) then
+      begin
+        SavedSeen := Gtk4MenuChangeSeen;
+        Gtk4MenuChangeSeen := False;
+        try
+          FillChar(Msg{%H-}, SizeOf(Msg), #0);
+          Msg.Msg := LM_ACTIVATE;
+          LCLMenuItem.Dispatch(Msg);
+        finally
+          Changed := Gtk4MenuChangeSeen;
+          Gtk4MenuChangeSeen := SavedSeen or Changed;
+        end;
+        LCLMenuItem := TMenuItem(g_object_get_data(PGObject(action), 'lcl-menuitem'));
+        { also when a rebuild of the menu is still waiting (a change made
+          before, anywhere in the menu, while a dropdown was open): this
+          submenu is shown now and would show the old rows }
+        if Assigned(LCLMenuItem)
+        and not (csDestroying in LCLMenuItem.ComponentState)
+        and (Changed or Gtk4MenuHasPendingRebuild(LCLMenuItem.GetParentMenu)) then
+          Gtk4RefillOpenSubMenu(LCLMenuItem);
+      end;
+    end;
+    if g_object_get_data(PGObject(action), 'lcl-menuitem') <> nil then
+      g_simple_action_set_state(action, g_variant_new_boolean(WantShown));
+  finally
+    g_object_unref(PGObject(action));
+  end;
+end;
+
 procedure Gtk4DoRebuildMenuModel(AMenu: TMenu);
 var
   AModel: PGMenu;
@@ -555,8 +816,8 @@ begin
   AWin := nil;
   if AMenu is TMainMenu then
   begin
-    if not (AMenu.Owner is TCustomForm) then exit;
-    AForm := TCustomForm(AMenu.Owner);
+    AForm := Gtk4MainMenuForm(AMenu);
+    if AForm = nil then exit;
     if not AForm.HandleAllocated then exit;
     AWin := TGtk4Window(AForm.Handle);
     AModel := AWin.GetMenuModel;
@@ -590,12 +851,22 @@ begin
   end;
 
   { Clear existing model }
+  if (AWin <> nil) and (AWin.GetMenuBar <> nil) then
+  begin
+    { this rebuild is what a waiting Gtk4StaleBarClearCB would do }
+    g_object_set_data(PGObject(AWin.GetMenuBar), 'lcl-menu-stale', nil);
+    Gtk4MenuBarForgetActiveItem(AWin.GetMenuBar);
+  end;
   g_menu_remove_all(AModel);
   { Rebuild from LCL menu items }
   {$IFDEF GTK4DEBUGMENUS}
   DebugLn('Gtk4RebuildMenuModel: rebuilding menu with ', IntToStr(AMenu.Items.Count), ' top-level items');
   {$ENDIF}
   BuildMenuItems(AModel, AActionGroup, AMenu.Items);
+  { a bar without items is hidden (also the bar of a form whose menu was
+    taken away, below): it takes no height then }
+  if (AWin <> nil) and (AWin.GetMenuBar <> nil) then
+    AWin.GetMenuBar^.set_visible(g_menu_model_get_n_items(PGMenuModel(AModel)) > 0);
 
   { GTK4: Force menu icon visibility. GtkModelButton hides GtkImage when
     text is present. Walk the widget tree and force-show them. }
@@ -609,6 +880,10 @@ begin
     Gtk4ForceMenuIconsVisible(TGtk4MenuShell(AMenu.Handle).Widget);
     Gtk4AttachMenuHintControllers(TGtk4MenuShell(AMenu.Handle).Widget, AMenu.Items);
   end;
+  { last: the new size can reach handlers of the form (LM_SIZE), and
+    nothing here may use the window after them }
+  if AWin <> nil then
+    AWin.SyncNonClientOverhead;
 end;
 
 procedure Gtk4RebuildMenuModel(AMenu: TMenu);
@@ -617,6 +892,7 @@ var
 begin
   if AMenu = nil then
     Exit;
+  Gtk4MenuChangeSeen := True;
   if Gtk4MenuRebuildInProgress then
   begin
     Gtk4QueuePendingMenuRebuild(AMenu);
@@ -656,6 +932,16 @@ begin
   end;
 end;
 
+procedure Gtk4FlushDeferredMenuRebuilds;
+begin
+  if Gtk4DeferredRebuildId = 0 then
+    Exit;
+  if Gtk4MenuRebuildInProgress then
+    Exit;
+  g_source_remove(Gtk4DeferredRebuildId);
+  Gtk4DeferredRebuildIdleCB(nil);
+end;
+
 { Queue a menu rebuild to run at idle time.
   Multiple calls with the same menu coalesce into a single rebuild.
   This turns O(n²) menu initialization into O(n). }
@@ -689,14 +975,21 @@ begin
     entries land in a fresh global list and run at the NEXT timer tick. }
   Batch := Gtk4RetryRebuilds;
   Gtk4RetryRebuilds := nil;
+  if Gtk4RetryBatches = nil then
+    Gtk4RetryBatches := TFPList.Create;
+  Gtk4RetryBatches.Add(Batch);
   try
     for i := 0 to Batch.Count - 1 do
     begin
+      { read each time: a menu whose handle goes meanwhile is taken out
+        (Gtk4ForgetMenuRebuilds) }
       AMenu := TMenu(Batch[i]);
       if (AMenu <> nil) and not (csDestroying in AMenu.ComponentState) then
         Gtk4RebuildMenuModel(AMenu);
     end;
   finally
+    if Gtk4RetryBatches <> nil then
+      Gtk4RetryBatches.Remove(Batch);
     Batch.Free;
   end;
 end;
@@ -719,6 +1012,118 @@ begin
   Gtk4RetryRebuilds.Add(Pointer(AMenu));
   if Gtk4RetryTimerId = 0 then
     Gtk4RetryTimerId := g_timeout_add(150, @Gtk4RebuildRetryCB, nil);
+end;
+
+function Gtk4MenuHasPendingRebuild(AMenu: TMenu): Boolean;
+begin
+  Result := (AMenu <> nil) and
+    (((Gtk4PendingMenuRebuilds <> nil) and (Gtk4PendingMenuRebuilds.IndexOf(Pointer(AMenu)) >= 0)) or
+     ((Gtk4RetryRebuilds <> nil) and (Gtk4RetryRebuilds.IndexOf(Pointer(AMenu)) >= 0)));
+end;
+
+{ The handle of a menu is being destroyed (the menu is taken from its form,
+  or freed). Its queued rebuilds go - the queues hold the bare TMenu - and
+  the model of the form's menu bar is emptied: it is the form's, the items
+  in it are this menu's and their actions are gone. }
+procedure Gtk4ForgetMenuRebuilds(AMenu: TMenu);
+var
+  i, j: Integer;
+  ABatch: TFPList;
+begin
+  if AMenu = nil then Exit;
+  if Gtk4PendingMenuRebuilds <> nil then
+    Gtk4PendingMenuRebuilds.Remove(Pointer(AMenu));
+  if Gtk4RetryRebuilds <> nil then
+    Gtk4RetryRebuilds.Remove(Pointer(AMenu));
+  { the batches Gtk4RebuildRetryCB is working through: keep their length }
+  if Gtk4RetryBatches <> nil then
+    for j := 0 to Gtk4RetryBatches.Count - 1 do
+    begin
+      ABatch := TFPList(Gtk4RetryBatches[j]);
+      for i := 0 to ABatch.Count - 1 do
+        if ABatch[i] = Pointer(AMenu) then
+          ABatch[i] := nil;
+    end;
+end;
+
+function Gtk4StaleBarClearCB(data: gpointer): gboolean; cdecl;
+var
+  ABar, ARoot: PGtkWidget;
+  AModel: PGObject;
+  AOwner: gpointer;
+begin
+  Result := False; { G_SOURCE_REMOVE }
+  ABar := PGtkWidget(data);
+  if ABar = nil then Exit;
+  if g_object_get_data(PGObject(ABar), 'lcl-menu-stale') <> nil then
+  begin
+    if Gtk4SubtreeHasMappedPopover(ABar) then
+      Exit(True);
+    { first, and the mark is read after it: the "leave" it emits runs
+      handlers, and a rebuild from one of them takes the mark off }
+    Gtk4MenuBarForgetActiveItem(ABar);
+    AModel := PGObject(g_object_get_data(PGObject(ABar), 'lcl-menu-stale'));
+    if AModel <> nil then
+    begin
+      g_object_ref(AModel);
+      g_object_set_data(PGObject(ABar), 'lcl-menu-stale', nil);
+      g_menu_remove_all(PGMenu(AModel));
+      g_object_unref(AModel);
+      { the bar is empty now: the window gives its height back, as in
+        Gtk4MenuHandleGoes }
+      ABar^.set_visible(False);
+      ARoot := PGtkWidget(gtk4_widget_get_root(ABar));
+      if (ARoot <> nil) and Gtk4IsGtkWindow(PGObject(ARoot)) then
+      begin
+        AOwner := g_object_get_data(PGObject(ARoot), 'lclwidget');
+        if Gtk4IsLiveWidgetPointer(AOwner) and (TObject(AOwner) is TGtk4Window) then
+          TGtk4Window(AOwner).SyncNonClientOverhead;
+      end;
+    end;
+  end;
+  g_object_unref(PGObject(ABar));
+end;
+
+procedure Gtk4MenuHandleGoes(AMenu: TMenu);
+var
+  AForm: TCustomForm;
+  AWin: TGtk4Window;
+  ABar: PGtkWidget;
+  AModel: PGMenu;
+begin
+  if AMenu = nil then Exit;
+  Gtk4ForgetMenuRebuilds(AMenu);
+  AForm := Gtk4MainMenuForm(AMenu);
+  if (AForm = nil) or not AForm.HandleAllocated then Exit;
+  if csDestroying in AForm.ComponentState then Exit;
+  AWin := TGtk4Window(AForm.Handle);
+  { GetMenuBar first: GetMenuModel would create a bar for a form that has
+    none (a dialog) }
+  ABar := AWin.GetMenuBar;
+  if (ABar = nil) or not Gtk4IsWidget(PGObject(ABar)) then Exit;
+  AModel := AWin.GetMenuModel;
+  if (AModel = nil) or not Gtk4IsObject(PGObject(AModel)) then Exit;
+  if Gtk4SubtreeHasMappedPopover(ABar) then
+  begin
+    { under an open dropdown (the menu is taken away by one of its own
+      items: 'activate' comes before GTK hides the dropdown) the model must
+      stay - see Gtk4DoRebuildMenuModel. It is emptied when the dropdown
+      has closed, unless a rebuild (of the next menu of the form) has done
+      it by then. The mark holds the model, the timer holds the bar. }
+    if g_object_get_data(PGObject(ABar), 'lcl-menu-stale') = nil then
+    begin
+      g_object_set_data_full(PGObject(ABar), 'lcl-menu-stale',
+        g_object_ref(PGObject(AModel)), TGDestroyNotify(@g_object_unref));
+      g_timeout_add(150, @Gtk4StaleBarClearCB, g_object_ref(PGObject(ABar)));
+    end;
+    Exit;
+  end;
+  Gtk4MenuBarForgetActiveItem(ABar);
+  g_menu_remove_all(AModel);
+  { an empty GtkPopoverMenuBar keeps its height: without a menu the form
+    has no bar (as gtk2 and qt5), and the window gives the height back }
+  ABar^.set_visible(False);
+  AWin.SyncNonClientOverhead;
 end;
 
 { ---- TGtk4WSMenuItem ---- }
@@ -758,10 +1163,27 @@ var
 begin
   if not AMenuItem.HandleAllocated then
     Exit;
+  if not (TObject(AMenuItem.Handle) is TGtk4MenuItem) then
+  begin
+    { TMenu.Items: its handle is the menu (a TGtk4MenuShell, from
+      TGtk4WSMenu.CreateHandle), not an item }
+    Gtk4MenuHandleGoes(AMenuItem.GetParentMenu);
+    TObject(AMenuItem.Handle).Free;
+    Exit;
+  end;
   Item := TGtk4MenuItem(AMenuItem.Handle);
+  { TMenu.Items with an item handle (Items.HandleNeeded called directly) }
+  if AMenuItem.Parent = nil then
+    Gtk4MenuHandleGoes(AMenuItem.GetParentMenu);
   GetMenuModelAndActionGroup(AMenuItem, AModel, AActionGroup);
   if (AActionGroup <> nil) and (Item.ActionName <> '') then
+  begin
     g_action_map_remove_action(PGActionMap(AActionGroup), PgChar(Item.ActionName));
+    if Item.FSubAction <> nil then
+      g_action_map_remove_action(PGActionMap(AActionGroup), PgChar(Item.ActionName + '-sub'));
+  end;
+  { an item taken out of a submenu that is opening is a change to show too }
+  Gtk4MenuChangeSeen := True;
   Item.Free;
 end;
 
@@ -849,6 +1271,8 @@ class function TGtk4WSMenuItem.SetCheck(const AMenuItem: TMenuItem;
   const Checked: boolean): boolean;
 var
   Item: TGtk4MenuItem;
+  AModel: PGMenu;
+  AActionGroup: PGSimpleActionGroup;
 begin
   Result := False;
   if not WSCheckMenuItem(AMenuItem, 'SetCheck') then
@@ -856,6 +1280,30 @@ begin
   if AMenuItem.HandleAllocated then
   begin
     Item := TGtk4MenuItem(AMenuItem.Handle);
+    { An item created as a plain command has an action without state and
+      cannot show a mark: it gets an action that has one, under the same
+      name (no new handle, no rebuild: the rows of an open menu follow). }
+    if Checked and (Item.Action <> nil) and Gtk4IsObject(PGObject(Item.Action))
+    and (g_action_get_state_type(PGAction(Item.Action)) = nil) then
+    begin
+      if AMenuItem.RadioItem then
+      begin
+        { became a radio item without the widgetset being told
+          (TMenuItem.SetRadioItem sets the field of the other items of the
+          group directly): the radio action and target come with a new
+          handle, as in SetRadioItem }
+        AMenuItem.RecreateHandle;
+        { the other items of the group: TGtk4MenuItem.SetCheck takes their
+          marks off (the LCL has only cleared their fields) }
+        if AMenuItem.HandleAllocated and (TObject(AMenuItem.Handle) is TGtk4MenuItem) then
+          TGtk4MenuItem(AMenuItem.Handle).SetCheck(True);
+        Exit(True);
+      end;
+      GetMenuModelAndActionGroup(AMenuItem, AModel, AActionGroup);
+      { the new action is created with the state; Item is not used after }
+      if Item.MakeCheckAction(AActionGroup, True) then
+        Exit(True);
+    end;
     Item.SetCheck(Checked);
     Result := True;
   end;
@@ -947,10 +1395,10 @@ begin
   {$IFDEF GTK4DEBUGMENUS}
   DebugLn('TGtk4WSMenu.CreateHandle: ', AMenu.ClassName);
   {$ENDIF}
-  if (AMenu is TMainMenu) and (AMenu.Owner is TCustomForm) then
+  if Gtk4MainMenuForm(AMenu) <> nil then
   begin
     { For main menus, wrap the form's existing GtkPopoverMenuBar widget }
-    AWin := TGtk4Window(TCustomForm(AMenu.Owner).Handle);
+    AWin := TGtk4Window(Gtk4MainMenuForm(AMenu).Handle);
     Result := HMENU(TGtk4MenuBar.Create(AMenu, AWin.GetMenuBar));
     { Share the form's model and action group }
     TGtk4MenuBar(Result).FMenuModel := AWin.GetMenuModel;
@@ -1160,11 +1608,13 @@ begin
     model rebuilds for THIS menu (deferred rebuilds fire inside the nested
     loop and would destroy the open popup's widgets). }
   Gtk4ActivePopupMenu := APopupMenu;
+  Gtk4ActivePopupWidget := APopover;
   try
     if not Info.Closed then
       g_main_loop_run(Info.Loop);
   finally
     Gtk4ActivePopupMenu := nil;
+    Gtk4ActivePopupWidget := nil;
   end;
 
   g_main_loop_unref(Info.Loop);
@@ -1202,5 +1652,6 @@ finalization
   end;
   FreeAndNil(Gtk4PendingMenuRebuilds);
   FreeAndNil(Gtk4RetryRebuilds);
+  FreeAndNil(Gtk4RetryBatches);
 
 end.

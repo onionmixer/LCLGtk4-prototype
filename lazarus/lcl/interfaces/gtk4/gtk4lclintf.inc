@@ -389,6 +389,10 @@ begin
       AlphaHasNonZero := False;
       SrcRowPtr := NewData;
       y := Desc.Height;
+      { no alpha channel in the description: the fourth byte is padding with
+        arbitrary contents, the image is opaque }
+      if Desc.AlphaPrec = 0 then
+        y := 0;
       while y > 0 do
       begin
         Dst := SrcRowPtr;
@@ -457,7 +461,10 @@ begin
   begin
     { Convert LCL mask (1bpp/8bpp) to GTK4 cairo A8 alpha mask.
       LCL mask bit=True means transparent -> alpha 0. }
-    ARowStride := GetBytesPerLine(Desc.Width, 8, rilebyteBoundary);
+    { rows of a cairo A8 surface are 4 byte aligned; with byte aligned rows
+      the surface was invalid at any width not a multiple of 4, and the image
+      had no usable mask }
+    ARowStride := GetBytesPerLine(Desc.Width, 8, rileDWordBoundary);
     GetMem(NewData, ARowStride * Desc.Height);
     FillChar(NewData^, ARowStride * Desc.Height, $FF); { default: opaque }
 
@@ -522,7 +529,7 @@ begin
 
   if NewData <> nil then
   begin
-    ARowStride := GetBytesPerLine(Desc.Width, 8, rilebyteBoundary);
+    ARowStride := GetBytesPerLine(Desc.Width, 8, rileDWordBoundary);
     AMask := HBitmap(TGtk4Image.Create(NewData, Desc.Width, Desc.Height, ARowStride, CAIRO_FORMAT_A8, True));
   end;
   { No mask data -> AMask stays 0 (initialized at top).
@@ -609,10 +616,15 @@ begin
         ADesc.GreenPrec := 8;
         ADesc.BluePrec := 8;
 
+        { The pixel memory of a TGtk4Image is in cairo byte order: blue first
+          (TGtk4DeviceContext.SetImage draws on it as a cairo surface, and the
+          constructors bring raw data into that order). Describing it as red
+          first made every image read back from a bitmap (SaveToFile,
+          ImageList.Add, CreateIntfImage) come out with red and blue swapped. }
         ADesc.AlphaShift := 24;
-        ADesc.RedShift := 0;
+        ADesc.RedShift := 16;
         ADesc.GreenShift := 8;
-        ADesc.BlueShift := 16;
+        ADesc.BlueShift := 0;
       end;
   end;
 end;
@@ -945,6 +957,10 @@ var
   WorkImage, WorkMask: TGtk4Image;
   R: TRect;
   Width, Height: Integer;
+  MaskStride, MaskChannels, MaskW, MaskH, mx, my: Integer;
+  MaskSrc, MaskDst: PByte;
+  MaskValue: Byte;
+  AnyOpaque: Boolean;
 begin
   Result := false;
 
@@ -997,15 +1013,51 @@ begin
 
   if WorkMask <> nil then
   begin
+    { The mask as the description says: 1 bit per pixel, rows on a dword
+      boundary, a set bit = transparent. The pixel memory of a mask image is a
+      pixbuf (alpha 0 = transparent, see RawImage_CreateBitmaps and
+      StretchMaskBlt); copied as it was, the LCL could not find the rows in it
+      and TRasterImage.CreateMask (TransparentColor) produced a mask that hid
+      nothing. }
     Desc.MaskLineEnd := rileDWordBoundary;
     Desc.MaskBitOrder := riboReversedBits;
     Desc.MaskBitsPerPixel := 1;
-    ARawImage.MaskSize := WorkMask.numBytes;
+    MaskStride := GetBytesPerLine(Desc.Width, 1, rileDWordBoundary);
+    ARawImage.MaskSize := MaskStride * Desc.Height;
     ReAllocMem(ARawImage.Mask, ARawImage.MaskSize);
     if ARawImage.MaskSize > 0 then
     begin
-      if (WorkMask.bits<>nil) and (ARawImage.Mask<>nil) then
-        Move(WorkMask.bits^, ARawImage.Mask^, ARawImage.MaskSize);
+      FillChar(ARawImage.Mask^, ARawImage.MaskSize, 0);
+      if Gtk4IsGdkPixbuf(WorkMask.Handle) and (WorkMask.bits <> nil) then
+      begin
+        MaskChannels := gdk_pixbuf_get_n_channels(WorkMask.Handle);
+        MaskW := WorkMask.width;
+        if MaskW > Integer(Desc.Width) then MaskW := Desc.Width;
+        MaskH := WorkMask.height;
+        if MaskH > Integer(Desc.Height) then MaskH := Desc.Height;
+        AnyOpaque := False;
+        for my := 0 to MaskH - 1 do
+        begin
+          MaskSrc := WorkMask.bits + my * WorkMask.bytesPerLine;
+          MaskDst := ARawImage.Mask + my * MaskStride;
+          for mx := 0 to MaskW - 1 do
+          begin
+            if MaskChannels >= 4 then
+              MaskValue := MaskSrc[3]
+            else
+              MaskValue := MaskSrc[0];
+            if MaskValue = 0 then
+              MaskDst[mx shr 3] := MaskDst[mx shr 3] or ($80 shr (mx and 7))
+            else
+              AnyOpaque := True;
+            Inc(MaskSrc, MaskChannels);
+          end;
+        end;
+        { a mask bitmap that was only created (CreateBitmap(w, h, 1, 1, nil),
+          as CreateMask does) hides nothing, as before }
+        if not AnyOpaque then
+          FillChar(ARawImage.Mask^, ARawImage.MaskSize, 0);
+      end;
     end;
   end;
 

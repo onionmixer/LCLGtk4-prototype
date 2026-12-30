@@ -26,6 +26,13 @@ uses
   // LCL
   Controls, LazGtk4, LazGLib2, LazGio2, LazGtk4_Compat;
 
+const
+  { Per-item data a widget keeps on the model item (GtkStringObject). The
+    string list carries it over when it has to replace the item object
+    (Put, Move, Exchange, Sort): a GtkStringObject cannot change its string. }
+  Gtk4CLBStateKey = 'lcl-clb-state';        { Ord(TCheckBoxState); absent = cbUnchecked }
+  Gtk4CLBDisabledKey = 'lcl-clb-disabled';  { 1 = disabled; absent = enabled }
+
 type
 
   TGtkListStringsState = (glsItemCacheNeedsUpdate, glsCountNeedsUpdate);
@@ -90,6 +97,15 @@ type
     FObjects: TFPList;
     FSorted: Boolean;
     FUpdateCount: Integer;
+    function SortedInsertPos(const S: String): Integer;
+    function OwnerWidget: TObject;
+    function ItemSelected(Index: Integer): Boolean;
+    procedure SelectItemNoNotify(Index: Integer);
+    procedure GetItemData(Index: Integer; out AState, ADisabled: Pointer);
+    procedure SetItemData(Index: Integer; AState, ADisabled: Pointer);
+    procedure Reorder(const AOrder: array of Integer);
+    function NoSelectionBefore: Boolean;
+    procedure KeepNoSelection(WasNone: Boolean);
   protected
     function GetCount: Integer; override;
     function Get(Index: Integer): String; override;
@@ -105,6 +121,7 @@ type
     procedure Delete(Index: Integer); override;
     procedure Insert(Index: Integer; const S: String); override;
     procedure Move(CurIndex, NewIndex: Integer); override;
+    procedure Exchange(Index1, Index2: Integer); override;
     procedure Sort;
     procedure BeginUpdate;
     procedure EndUpdate;
@@ -128,6 +145,7 @@ type
     function GetTextStr: string; override;
     function GetCount: integer; override;
     function Get(Index : Integer) : string; override;
+    procedure Put(Index: Integer; const S: string); override;
   public
     constructor Create(TheOwner: TWinControl);
     destructor Destroy; override;
@@ -147,7 +165,7 @@ type
   end;
 
 implementation
-uses StdCtrls, CheckLst, LCLProc, LazLoggerBase, LazTracer, gtk4widgets, gtk4procs, Gtk4WSStdCtrls, Gtk4WSCheckLst;
+uses StdCtrls, CheckLst, LCLProc, LazLoggerBase, LazTracer, LazGObject2, gtk4widgets, gtk4procs, Gtk4WSStdCtrls, Gtk4WSCheckLst;
 
 {*************************************************************}
 {                      TGtkListStoreStringList methods             }
@@ -724,19 +742,127 @@ begin
   Result := TObject(FObjects[Index]);
 end;
 
+{ The widget behind the list, or nil without a handle. }
+function TGtkStringListStrings.OwnerWidget: TObject;
+begin
+  Result := nil;
+  if (FOwner <> nil) and FOwner.HandleAllocated then
+    Result := TObject(FOwner.Handle);
+end;
+
+function TGtkStringListStrings.ItemSelected(Index: Integer): Boolean;
+var
+  W: TObject;
+begin
+  Result := False;
+  W := OwnerWidget;
+  if W = nil then Exit;
+  if W is TGtk4ListBox then
+    Result := TGtk4ListBox(W).GetItemSelected(Index)
+  else if W is TGtk4DropDown then
+    Result := TGtk4DropDown(W).ItemIndex = Index
+  else if W is TGtk4ComboBox then
+    Result := TGtk4ComboBox(W).ModelIndex = Index;
+end;
+
+{ Call inside BeginUpdate: restores a selection the model dropped because the
+  item object was replaced. Not a change the LCL has to hear about. }
+procedure TGtkStringListStrings.SelectItemNoNotify(Index: Integer);
+var
+  W: TObject;
+begin
+  W := OwnerWidget;
+  if W = nil then Exit;
+  if W is TGtk4ListBox then
+    TGtk4ListBox(W).SelectItem(Index, True)
+  else if W is TGtk4DropDown then
+    TGtk4DropDown(W).ItemIndex := Index
+  else if W is TGtk4ComboBox then
+    TGtk4ComboBox(W).ModelIndex := Index;
+end;
+
+procedure TGtkStringListStrings.GetItemData(Index: Integer; out AState,
+  ADisabled: Pointer);
+var
+  Item: PGObject;
+begin
+  AState := nil;
+  ADisabled := nil;
+  if (FStringList = nil) or (Index < 0) or (Index >= Count) then Exit;
+  Item := PGObject(g_list_model_get_item(PGListModel(FStringList), guint(Index)));
+  if Item = nil then Exit;
+  AState := g_object_get_data(Item, Gtk4CLBStateKey);
+  ADisabled := g_object_get_data(Item, Gtk4CLBDisabledKey);
+  g_object_unref(Item);
+end;
+
+procedure TGtkStringListStrings.SetItemData(Index: Integer; AState,
+  ADisabled: Pointer);
+var
+  Item: PGObject;
+begin
+  if (AState = nil) and (ADisabled = nil) then Exit; { a new item has neither }
+  if (FStringList = nil) or (Index < 0) or (Index >= Count) then Exit;
+  Item := PGObject(g_list_model_get_item(PGListModel(FStringList), guint(Index)));
+  if Item = nil then Exit;
+  g_object_set_data(Item, Gtk4CLBStateKey, AState);
+  g_object_set_data(Item, Gtk4CLBDisabledKey, ADisabled);
+  g_object_unref(Item);
+end;
+
 procedure TGtkStringListStrings.Put(Index: Integer; const S: String);
 var
   Arr: array[0..1] of Pgchar;
+  WasSelected, ShowsItem: Boolean;
+  AState, ADisabled: Pointer;
+  W: TObject;
+  Committed: Integer;
 begin
   if (Index < 0) or (Index >= Count) then
   begin
     RaiseGDBException('TGtkStringListStrings.Put Out of bounds.');
     Exit;
   end;
-  Arr[0] := Pgchar(PChar(S));
-  Arr[1] := nil;
-  { splice: remove 1 item at Index, insert 1 replacement }
-  gtk4_string_list_splice(FStringList, guint(Index), 1, @Arr[0]);
+  { GtkStringList cannot change a string in place: the item object is
+    replaced, and with it the selection model drops the selection and the
+    per-item data is gone. Changing a caption is neither a selection change
+    nor a state change, so carry both over, unreported. }
+  if Get(Index) = S then Exit; { nothing to replace }
+  BeginUpdate;
+  try
+    WasSelected := ItemSelected(Index);
+    GetItemData(Index, AState, ADisabled);
+    W := OwnerWidget;
+    { an editable combo showing this item shows its new caption afterwards
+      (qt5). While dropped down the model's selection is only a preview: the
+      committed row is the one the edit shows. }
+    Committed := -1;
+    ShowsItem := False;
+    if (W <> nil) and (W is TGtk4ComboBox) then
+    begin
+      Committed := TGtk4ComboBox(W).CommittedIndex;
+      ShowsItem := (TGtk4ComboBox(W).ItemIndex = Index) and
+        (TGtk4ComboBox(W).Text = Get(Index));
+    end;
+    Arr[0] := Pgchar(PChar(S));
+    Arr[1] := nil;
+    { splice: remove 1 item at Index, insert 1 replacement }
+    gtk4_string_list_splice(FStringList, guint(Index), 1, @Arr[0]);
+    SetItemData(Index, AState, ADisabled);
+    { the row was bound inside the splice, before its data was back }
+    if (W <> nil) and (W is TGtk4CheckListBox) then
+      TGtk4CheckListBox(W).SyncRow(Index);
+    if WasSelected then
+      SelectItemNoNotify(Index);
+    if (W <> nil) and (W is TGtk4ComboBox) then
+    begin
+      TGtk4ComboBox(W).CommittedIndex := Committed;
+      if ShowsItem then
+        TGtk4ComboBox(W).Text := S;
+    end;
+  finally
+    EndUpdate;
+  end;
 end;
 
 procedure TGtkStringListStrings.PutObject(Index: Integer; AnObject: TObject);
@@ -752,18 +878,54 @@ begin
   if FSorted then Sort;
 end;
 
+{ GtkDropDown owns a GtkSingleSelection with autoselect on and offers no way
+  to turn it off: the first item added to an empty list becomes selected. For
+  the LCL a combo without a selection stays at ItemIndex = -1 until the
+  application or the user picks something (qt5, gtk2). }
+function TGtkStringListStrings.NoSelectionBefore: Boolean;
+var
+  W: TObject;
+begin
+  W := OwnerWidget;
+  Result := (W <> nil) and (W is TGtk4DropDown) and (TGtk4DropDown(W).ItemIndex < 0);
+end;
+
+procedure TGtkStringListStrings.KeepNoSelection(WasNone: Boolean);
+var
+  W: TObject;
+begin
+  if not WasNone then Exit;
+  W := OwnerWidget;
+  if (W <> nil) and (W is TGtk4DropDown) and (TGtk4DropDown(W).ItemIndex >= 0) then
+    TGtk4DropDown(W).ItemIndex := -1;
+end;
+
 function TGtkStringListStrings.Add(const S: String): Integer;
+var
+  WasNone: Boolean;
 begin
   if FSorted then
   begin
-    Result := Count;
-    { Find sorted insertion position }
+    { the list is kept sorted: insert at the position that keeps it so and
+      return that position (TStringList.Add semantics) }
+    Result := SortedInsertPos(S);
     Insert(Result, S);
   end else
   begin
     Result := Count;
-    gtk4_string_list_append(FStringList, Pgchar(PChar(S)));
-    FObjects.Add(nil);
+    { A model change is not a user selection: the first item of a single
+      selection model gets auto-selected and would be reported as a change.
+      TStrings.Assign/AddStrings call the non-virtual TStrings.BeginUpdate,
+      not ours, so guard here like Insert does. }
+    BeginUpdate;
+    try
+      WasNone := NoSelectionBefore;
+      gtk4_string_list_append(FStringList, Pgchar(PChar(S)));
+      FObjects.Add(nil);
+      KeepNoSelection(WasNone);
+    finally
+      EndUpdate;
+    end;
   end;
 end;
 
@@ -778,6 +940,8 @@ begin
       TGtk4Widget(FOwner.Handle).BeginUpdate;
     try
       gtk4_string_list_splice(FStringList, 0, guint(Cnt), nil);
+      if FOwner.HandleAllocated and (TGtk4Widget(FOwner.Handle) is TGtk4ListBox) then
+        TGtk4ListBox(FOwner.Handle).ItemsCleared;
     finally
       if FOwner.HandleAllocated then
         TGtk4Widget(FOwner.Handle).EndUpdate;
@@ -796,6 +960,8 @@ begin
   if FOwner.HandleAllocated then
     TGtk4Widget(FOwner.Handle).BeginUpdate;
   gtk4_string_list_remove(FStringList, guint(Index));
+  if FOwner.HandleAllocated and (TGtk4Widget(FOwner.Handle) is TGtk4ComboBox) then
+    TGtk4ComboBox(FOwner.Handle).ItemsShifted(Index, -1);
   if FOwner.HandleAllocated then
     TGtk4Widget(FOwner.Handle).EndUpdate;
   if (Index < FObjects.Count) then
@@ -805,6 +971,8 @@ end;
 procedure TGtkStringListStrings.Insert(Index: Integer; const S: String);
 var
   Arr: array[0..1] of Pgchar;
+  WasNone: Boolean;
+  W: TObject;
 begin
   if (Index < 0) or (Index > Count) then
   begin
@@ -813,51 +981,210 @@ begin
   end;
   BeginUpdate;
   try
+    WasNone := NoSelectionBefore;
     Arr[0] := Pgchar(PChar(S));
     Arr[1] := nil;
-    gtk4_string_list_splice(FStringList, guint(Index), 0, @Arr[0]);
+    { the object slot first: GTK binds visible rows inside the splice }
     if Index <= FObjects.Count then
       FObjects.Insert(Index, nil)
     else
       FObjects.Add(nil);
+    gtk4_string_list_splice(FStringList, guint(Index), 0, @Arr[0]);
+    W := OwnerWidget;
+    if (W <> nil) and (W is TGtk4ComboBox) then
+      TGtk4ComboBox(W).ItemsShifted(Index, 1);
+    KeepNoSelection(WasNone);
+  finally
+    EndUpdate;
+  end;
+end;
+
+{ First position after all items that compare <= S, with the comparison a
+  default TStringList uses (not case sensitive), i.e. the order Sort produces. }
+function TGtkStringListStrings.SortedInsertPos(const S: String): Integer;
+var
+  L, H, M: Integer;
+begin
+  L := 0;
+  H := Count;
+  while L < H do
+  begin
+    M := (L + H) div 2;
+    if AnsiCompareText(Get(M), S) <= 0 then
+      L := M + 1
+    else
+      H := M;
+  end;
+  Result := L;
+end;
+
+{ Rebuild the list so that position i holds the old item AOrder[i], carrying
+  each item's object, per-item data and selection along. One guarded model
+  change: nothing is reported to the LCL. }
+procedure TGtkStringListStrings.Reorder(const AOrder: array of Integer);
+var
+  N, i, Lo, Hi, Cnt, Committed: Integer;
+  Strs: array of String;
+  Arr: array of Pgchar;
+  Objs, States, Disableds: array of Pointer;
+  Sels: array of Boolean;
+  W: TObject;
+begin
+  N := Count;
+  if (N <= 1) or (Length(AOrder) <> N) then Exit;
+  { only the rows between the first and the last one that move are replaced,
+    in one splice of equal size: GTK then keeps the scroll position, and rows
+    it binds inside the splice already see the final strings and objects }
+  Lo := 0;
+  while (Lo < N) and (AOrder[Lo] = Lo) do Inc(Lo);
+  if Lo >= N then Exit;
+  Hi := N - 1;
+  while AOrder[Hi] = Hi do Dec(Hi);
+  Cnt := Hi - Lo + 1;
+  SetLength(Strs, Cnt);
+  SetLength(Arr, Cnt + 1);
+  SetLength(Objs, Cnt);
+  SetLength(States, Cnt);
+  SetLength(Disableds, Cnt);
+  SetLength(Sels, N);
+  BeginUpdate;
+  try
+    W := OwnerWidget;
+    Committed := -1;
+    if (W <> nil) and (W is TGtk4ComboBox) then
+      Committed := TGtk4ComboBox(W).CommittedIndex;
+    for i := 0 to N - 1 do
+      Sels[i] := ItemSelected(AOrder[i]);
+    for i := 0 to Cnt - 1 do
+    begin
+      Strs[i] := Get(AOrder[Lo + i]);
+      Objs[i] := Pointer(GetObject(AOrder[Lo + i]));
+      GetItemData(AOrder[Lo + i], States[i], Disableds[i]);
+    end;
+    for i := 0 to Cnt - 1 do
+    begin
+      Arr[i] := Pgchar(PChar(Strs[i]));
+      if Lo + i < FObjects.Count then
+        FObjects[Lo + i] := Objs[i];
+    end;
+    Arr[Cnt] := nil;
+    gtk4_string_list_splice(FStringList, guint(Lo), guint(Cnt), @Arr[0]);
+    for i := 0 to Cnt - 1 do
+      SetItemData(Lo + i, States[i], Disableds[i]);
+    { rows were bound inside the splice, before their data was back }
+    if (W <> nil) and (W is TGtk4CheckListBox) then
+      TGtk4CheckListBox(W).SyncRow(-1);
+    { the selection models dropped (GtkDropDown: replaced) the selection of
+      replaced rows }
+    if (W <> nil) and (W is TGtk4ComboBox) then
+      TGtk4ComboBox(W).ModelIndex := -1
+    else if (W <> nil) and (W is TGtk4DropDown) then
+      TGtk4DropDown(W).ItemIndex := -1;
+    for i := 0 to N - 1 do
+      if Sels[i] then
+        SelectItemNoNotify(i);
+    { an editable combo: the committed row follows its item }
+    if (W <> nil) and (W is TGtk4ComboBox) then
+    begin
+      TGtk4ComboBox(W).CommittedIndex := -1;
+      if Committed >= 0 then
+        for i := 0 to N - 1 do
+          if AOrder[i] = Committed then
+          begin
+            TGtk4ComboBox(W).CommittedIndex := i;
+            Break;
+          end;
+    end;
   finally
     EndUpdate;
   end;
 end;
 
 procedure TGtkStringListStrings.Move(CurIndex, NewIndex: Integer);
+var
+  Order: array of Integer;
+  N, i, k: Integer;
 begin
-  inherited Move(CurIndex, NewIndex);
+  N := Count;
+  if (CurIndex < 0) or (CurIndex >= N) or (NewIndex < 0) or (NewIndex >= N) then
+  begin
+    RaiseGDBException('TGtkStringListStrings.Move Out of bounds.');
+    Exit;
+  end;
+  if CurIndex = NewIndex then Exit;
+  { the inherited Delete + Insert would create a new item object and lose
+    the item's selection and per-item data }
+  SetLength(Order, N);
+  k := 0;
+  for i := 0 to N - 1 do
+  begin
+    if i = NewIndex then
+    begin
+      Order[i] := CurIndex;
+      Continue;
+    end;
+    if k = CurIndex then Inc(k);
+    Order[i] := k;
+    Inc(k);
+  end;
+  Reorder(Order);
+end;
+
+procedure TGtkStringListStrings.Exchange(Index1, Index2: Integer);
+var
+  Order: array of Integer;
+  N, i: Integer;
+begin
+  N := Count;
+  if (Index1 < 0) or (Index1 >= N) or (Index2 < 0) or (Index2 >= N) then
+  begin
+    RaiseGDBException('TGtkStringListStrings.Exchange Out of bounds.');
+    Exit;
+  end;
+  if Index1 = Index2 then Exit;
+  SetLength(Order, N);
+  for i := 0 to N - 1 do
+    Order[i] := i;
+  Order[Index1] := Index2;
+  Order[Index2] := Index1;
+  Reorder(Order);
+end;
+
+function Gtk4StringListSortCompare(List: TStringList; Index1, Index2: Integer): Integer;
+begin
+  { not case sensitive, like a default TStringList; equal strings keep their order }
+  Result := AnsiCompareText(List[Index1], List[Index2]);
+  if Result = 0 then
+    Result := PtrInt(List.Objects[Index1]) - PtrInt(List.Objects[Index2]);
 end;
 
 procedure TGtkStringListStrings.Sort;
 var
   TmpList: TStringList;
-  i: Integer;
+  Order: array of Integer;
+  i, N: Integer;
+  Changed: Boolean;
 begin
-  if Count <= 1 then Exit;
+  N := Count;
+  if N <= 1 then Exit;
   TmpList := TStringList.Create;
   try
-    TmpList.Sorted := False;
-    BeginUpdate;
-    try
-      for i := 0 to Count - 1 do
-        TmpList.AddObject(Get(i), GetObject(i));
-      TmpList.Sort;
-      { Rebuild GtkStringList from sorted order }
-      gtk4_string_list_splice(FStringList, 0, guint(Count), nil);
-      FObjects.Clear;
-      for i := 0 to TmpList.Count - 1 do
-      begin
-        gtk4_string_list_append(FStringList, Pgchar(PChar(TmpList[i])));
-        FObjects.Add(Pointer(TmpList.Objects[i]));
-      end;
-    finally
-      EndUpdate;
+    { sort the old positions by their strings }
+    for i := 0 to N - 1 do
+      TmpList.AddObject(Get(i), TObject(PtrInt(i)));
+    TmpList.CustomSort(@Gtk4StringListSortCompare);
+    SetLength(Order, N);
+    Changed := False;
+    for i := 0 to N - 1 do
+    begin
+      Order[i] := Integer(PtrInt(TmpList.Objects[i]));
+      if Order[i] <> i then Changed := True;
     end;
   finally
     TmpList.Free;
   end;
+  if Changed then
+    Reorder(Order);
 end;
 
 procedure TGtkStringListStrings.BeginUpdate;
@@ -972,6 +1299,23 @@ begin
     Result := '';
 end;
 
+{ Lines[i] := S is Delete + Insert (TStrings.Put): one OnChange }
+procedure TGtk4MemoStrings.Put(Index: Integer; const S: string);
+var
+  AMemo: TGtk4Widget;
+begin
+  AMemo := TGtk4Widget(FOwner.Handle);
+  if AMemo is TGtk4Memo then
+    TGtk4Memo(AMemo).LockChange;
+  try
+    inherited Put(Index, S);
+  finally
+    { the last statement: OnChange may free the memo }
+    if AMemo is TGtk4Memo then
+      TGtk4Memo(AMemo).UnlockChange;
+  end;
+end;
+
 constructor TGtk4MemoStrings.Create(TheOwner: TWinControl);
 begin
   inherited Create;
@@ -1077,12 +1421,28 @@ begin
 end;
 
 procedure TGtk4MemoStrings.SetTextStr(const Value: string);
+var
+  It: TGtkTextIter;
 begin
   if (Value <> Text) then
   begin
     TGtk4Widget(FOwner.Handle).BeginUpdate;
-    gtk_text_buffer_set_text(FGtkBuf, PChar(Value), -1);
-    TGtk4Widget(FOwner.Handle).EndUpdate;
+    { set_text deletes, then inserts: one OnChange }
+    if TGtk4Widget(FOwner.Handle) is TGtk4Memo then
+      TGtk4Memo(FOwner.Handle).LockChange;
+    try
+      gtk_text_buffer_set_text(FGtkBuf, PChar(Value), -1);
+      { the caret in front of the new text (qt5 and gtk2; set_text leaves
+        it behind the text - measured: SelStart was the length and the next
+        character typed was appended) }
+      gtk_text_buffer_get_start_iter(FGtkBuf, @It);
+      gtk_text_buffer_place_cursor(FGtkBuf, @It);
+    finally
+      { EndUpdate first: the unlock may run OnChange, which may free the memo }
+      TGtk4Widget(FOwner.Handle).EndUpdate;
+      if TGtk4Widget(FOwner.Handle) is TGtk4Memo then
+        TGtk4Memo(FOwner.Handle).UnlockChange;
+    end;
   end;
 end;
 

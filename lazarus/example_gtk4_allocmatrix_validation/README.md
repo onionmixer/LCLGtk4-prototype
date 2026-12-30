@@ -3,6 +3,8 @@
 `PLAN_GTK4_SCROLLFIXED_ALLOCATION.md` 의 실측 도구. `TGtk4Widget.SetBounds` 가 `FCentralWidget` 에 강제하는
 클라이언트 크기 할당이 GTK 레이아웃의 정답과 어긋나는지(stale) 컨트롤별·단계별로 잰다.
 
+`7289a76` 부터 스크롤하는 위젯(`wtScrollingWin`)에는 강제하지 않는다. 지금 남은 차이는 `TODO.md` H1.
+
 ## 파일
 
 - `allocmatrix.lpr` — 하네스. `allocmatrix <control> [hv|v|none] [mode]`

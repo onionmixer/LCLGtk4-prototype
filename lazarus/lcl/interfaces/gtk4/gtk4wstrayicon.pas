@@ -55,7 +55,7 @@ function Gtk4SNITrayIconInit: Boolean;
 
 implementation
 
-uses gtk4objects;
+uses gtk4objects, gtk4procs;
 
 const
   { SNI D-Bus constants }
@@ -162,6 +162,8 @@ type
     FObjectPath: string;
     FMenuObjectPath: string;
     FMenuServer: PDbusmenuServer;
+    FMenuState: string;
+    FMenuBuilt: Boolean;
     FReady: Boolean;
     function BuildIconPixmapsVariant: PGVariant;
     function CurrentIconPixbuf: PGdkPixbuf;
@@ -171,6 +173,8 @@ type
     procedure SaveIcon;
     procedure BuildMenu;
     procedure BuildMenuItems(AParent: PDbusmenuMenuitem; AMenuItem: TMenuItem);
+    function MenuState: string;
+    procedure MenuAboutToShow;
     procedure EmitSignal(const ASignalName: string);
   public
     constructor Create(ATrayIcon: TCustomTrayIcon);
@@ -229,16 +233,94 @@ begin
   DbusmenuAvailable := Result;
 end;
 
+type
+  TSNIMenuItemAccess = class(TMenuItem);
+  TSNIPopupMenuAccess = class(TPopupMenu);
+
+var
+  { the tray icons that are shown: what a callback from the menu may still use }
+  SNILiveHandles: TFPList = nil;
+
+function SNIHandleIsLive(AHandle: Pointer): Boolean;
+begin
+  Result := (AHandle <> nil) and (SNILiveHandles <> nil) and
+    (SNILiveHandles.IndexOf(AHandle) >= 0);
+end;
+
+function SNIMenuHasItem(AParent: TMenuItem; AItem: Pointer): Boolean;
+var
+  i: Integer;
+begin
+  Result := True;
+  for i := 0 to AParent.Count - 1 do
+    if (Pointer(AParent.Items[i]) = AItem) or SNIMenuHasItem(AParent.Items[i], AItem) then
+      Exit;
+  Result := False;
+end;
+
+{ The menu the host shows is a copy, and an item of the copy only carries the
+  address of the LCL item it was made from. The LCL item may be gone by the
+  time it is chosen, so it is used only while a shown tray icon still has it
+  in its popup menu. }
+function SNIMenuItemIsLive(AItem: Pointer): Boolean;
+var
+  i: Integer;
+  H: TSNITrayIconHandle;
+begin
+  Result := True;
+  if (AItem <> nil) and (SNILiveHandles <> nil) then
+    for i := 0 to SNILiveHandles.Count - 1 do
+    begin
+      H := TSNITrayIconHandle(SNILiveHandles[i]);
+      if (H.FTrayIcon <> nil) and (H.FTrayIcon.PopUpMenu <> nil) and
+         SNIMenuHasItem(H.FTrayIcon.PopUpMenu.Items, AItem) then
+        Exit;
+    end;
+  Result := False;
+end;
+
 { libdbusmenu-glib menu item activated callback (Linux only) }
 procedure DbusmenuItemActivated({%H-}menuitem: PDbusmenuMenuitem;
   {%H-}timestamp: guint; user_data: gpointer); cdecl;
-var
-  LCLItem: TMenuItem;
 begin
-  if user_data <> nil then
-  begin
-    LCLItem := TMenuItem(user_data);
-    LCLItem.Click;
+  if SNIMenuItemIsLive(user_data) then
+    TMenuItem(user_data).Click;
+end;
+
+function DbusmenuReleaseLater(user_data: gpointer): gboolean; cdecl;
+begin
+  g_object_unref(user_data);
+  Result := False;
+end;
+
+{ The host is about to show the menu (the root item). }
+function DbusmenuRootAboutToShow(menuitem: PDbusmenuMenuitem;
+  user_data: gpointer): gboolean; cdecl;
+var
+  AServer: PDbusmenuServer;
+begin
+  Result := False;
+  if not SNIHandleIsLive(user_data) then
+    Exit;
+  { What follows may rebuild the menu (lets go of this root) or hide the icon
+    (lets go of the server) while the library is still working with them.
+    Keep both until the library is done: released from idle, queued only
+    after the handlers have returned (they may run a message loop). }
+  g_object_ref(menuitem);
+  AServer := TSNITrayIconHandle(user_data).FMenuServer;
+  if AServer <> nil then
+    g_object_ref(AServer);
+  try
+    try
+      TSNITrayIconHandle(user_data).MenuAboutToShow;
+    except
+      { an exception of a handler must not pass through the library }
+      Application.HandleException(nil);
+    end;
+  finally
+    g_idle_add(@DbusmenuReleaseLater, menuitem);
+    if AServer <> nil then
+      g_idle_add(@DbusmenuReleaseLater, AServer);
   end;
 end;
 
@@ -274,13 +356,20 @@ begin
   FRegistrationId := 0;
   FBusNameId := 0;
   FMenuServer := nil;
+  FMenuState := '';
+  FMenuBuilt := False;
   FReady := False;
+  if SNILiveHandles = nil then
+    SNILiveHandles := TFPList.Create;
+  SNILiveHandles.Add(Self);
   SaveIcon;
   FReady := SetupDBus;
 end;
 
 destructor TSNITrayIconHandle.Destroy;
 begin
+  if SNILiveHandles <> nil then
+    SNILiveHandles.Remove(Self);
   TeardownDBus;
   { Clean up temp icon file }
   if (FIconPath <> '') and FileExists(FIconPath) then
@@ -299,8 +388,9 @@ function TSNITrayIconHandle.CurrentIconPixbuf: PGdkPixbuf;
       Exit;
 
     AHandle := AIcon.Handle;
+    { for GTK and for the tray host: red first. A copy, the caller releases it. }
     if (AHandle <> 0) and (TObject(AHandle) is TGtk4Image) then
-      Result := TGtk4Image(AHandle).Handle;
+      Result := Gtk4PixbufToGdkOrder(TGtk4Image(AHandle).Handle);
   end;
 
 begin
@@ -324,6 +414,7 @@ var
   ATupleChildren: array[0..2] of PGVariant;
 begin
   APixbuf := CurrentIconPixbuf;
+  try
   if (APixbuf = nil) or (gdk_pixbuf_get_bits_per_sample(APixbuf) <> 8) then
   begin
     AArrayType := g_variant_type_new('a(iiay)');
@@ -391,6 +482,10 @@ begin
   Result := g_variant_builder_end(AArrayBuilder);
   g_variant_builder_unref(AArrayBuilder);
   g_variant_type_free(AArrayType);
+  finally
+    if APixbuf <> nil then
+      g_object_unref(APixbuf);
+  end;
 end;
 
 procedure TSNITrayIconHandle.SaveIcon;
@@ -422,6 +517,7 @@ begin
     FIconPath := '';
     FIconName := '';
   end;
+  g_object_unref(APixbuf);
 end;
 
 function TSNITrayIconHandle.SetupDBus: Boolean;
@@ -557,17 +653,75 @@ begin
   Result := True;
 end;
 
+{ Everything of the LCL menu that the copy shows, as one string: the copy is
+  made again only when this changes, so a menu that stays the same keeps its
+  item ids (a host that has it open is not disturbed). }
+function TSNITrayIconHandle.MenuState: string;
+
+  procedure Add(AParent: TMenuItem);
+  var
+    i: Integer;
+    It: TMenuItem;
+  begin
+    for i := 0 to AParent.Count - 1 do
+    begin
+      It := AParent.Items[i];
+      Result := Result + IntToHex(PtrUInt(It), 1) + ':' +
+        Chr(Ord('0') + Ord(It.Enabled) + 2 * Ord(It.Visible) + 4 * Ord(It.Checked) +
+          8 * Ord(It.IsCheckItem) + 16 * Ord(It.RadioItem)) +
+        IntToStr(Length(It.Caption)) + ':' + It.Caption + '(';
+      Add(It);
+      Result := Result + ')';
+    end;
+  end;
+
+begin
+  Result := '';
+  if (FTrayIcon <> nil) and (FTrayIcon.PopUpMenu <> nil) then
+    Add(FTrayIcon.PopUpMenu.Items);
+end;
+
 procedure TSNITrayIconHandle.BuildMenu;
 var
   ARoot: PDbusmenuMenuitem;
+  AState: string;
 begin
   if (FMenuServer = nil) or not DbusmenuAvailable then Exit;
+
+  AState := MenuState;
+  if FMenuBuilt and (AState = FMenuState) then Exit;
+  FMenuState := AState;
+  FMenuBuilt := True;
 
   ARoot := dbusmenu_menuitem_new();
   if (FTrayIcon.PopUpMenu <> nil) and (FTrayIcon.PopUpMenu.Items.Count > 0) then
     BuildMenuItems(ARoot, FTrayIcon.PopUpMenu.Items);
+  g_signal_connect_data(ARoot, 'about-to-show',
+    TGCallback(@DbusmenuRootAboutToShow), Self, nil, G_CONNECT_DEFAULT);
   dbusmenu_server_set_root(FMenuServer, ARoot);
-  { server takes ownership of root, but root is a GObject — no explicit free }
+  { the server holds its own reference }
+  g_object_unref(ARoot);
+end;
+
+{ What TPopupMenu.PopUp does before a menu opens: OnPopup, then the actions
+  update their items. Then the copy follows the menu. }
+procedure TSNITrayIconHandle.MenuAboutToShow;
+var
+  AMenu: TPopupMenu;
+begin
+  if FTrayIcon = nil then Exit;
+  AMenu := FTrayIcon.PopUpMenu;
+  if AMenu <> nil then
+  begin
+    TSNIPopupMenuAccess(AMenu).DoPopup(AMenu);
+    { the handler may have hidden the icon (this object is gone then) or
+      taken the menu away }
+    if not SNIHandleIsLive(Self) then Exit;
+    if (FTrayIcon.PopUpMenu = AMenu) and (AMenu.Items.Count > 0) then
+      TSNIMenuItemAccess(AMenu.Items).InitiateActions;
+    if not SNIHandleIsLive(Self) then Exit;
+  end;
+  BuildMenu;
 end;
 
 procedure TSNITrayIconHandle.BuildMenuItems(AParent: PDbusmenuMenuitem;
@@ -590,8 +744,10 @@ begin
     end else
     begin
       { Normal menu item }
+      { DBusMenu "label": '_' marks the access key and '__' is a literal
+        underscore - the same convention as GTK mnemonics. }
       dbusmenu_menuitem_property_set(DItem, DBUSMENU_MENUITEM_PROP_LABEL,
-        PGChar(LCLItem.Caption));
+        PGChar(ReplaceAmpersandsWithUnderscores(LCLItem.Caption)));
       dbusmenu_menuitem_property_set_bool(DItem, DBUSMENU_MENUITEM_PROP_ENABLED,
         LCLItem.Enabled);
       dbusmenu_menuitem_property_set_bool(DItem, DBUSMENU_MENUITEM_PROP_VISIBLE,
@@ -626,6 +782,8 @@ begin
     end;
 
     dbusmenu_menuitem_child_append(AParent, DItem);
+    { the parent holds its own reference }
+    g_object_unref(DItem);
   end;
 end;
 

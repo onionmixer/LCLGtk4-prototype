@@ -24,8 +24,8 @@ uses
   {$IFDEF UNIX}
   Unix,
   {$ENDIF}
-  Classes, SysUtils, Controls, StdCtrls, Graphics,
-  LazGtk4, LazGdk4, LazGLib2, LazGObject2, LazGio2, LazGdkPixbuf2, LazPango1,
+  Classes, SysUtils, Math, Controls, StdCtrls, Graphics,
+  LazGtk4, LazGdk4, LazGLib2, LazGObject2, LazGio2, LazGdkPixbuf2, LazPango1, LazCairo1,
   LazGtk4_Compat, LCLType, InterfaceBase;
 
 type
@@ -176,8 +176,10 @@ const
   GTK4_LEFT_BUTTON = 1;
   GTK4_MIDDLE_BUTTON = 2;
   GTK4_RIGHT_BUTTON = 3;
-  GTK4_XBUTTON1 = 4;  { Back/X1 extra mouse button }
-  GTK4_XBUTTON2 = 5;  { Forward/X2 extra mouse button }
+  { Back/Forward: GDK numbers them 8 and 9 on X11 and on Wayland; 4..7 are the
+    scroll buttons, which GDK turns into scroll events. }
+  GTK4_XBUTTON1 = 8;
+  GTK4_XBUTTON2 = 9;
 
   G_TYPE_FUNDAMENTAL_SHIFT = 2;
   G_TYPE_FUNDAMENTAL_MAX = 255 shl G_TYPE_FUNDAMENTAL_SHIFT;
@@ -278,8 +280,15 @@ function Gtk4IsScrolledWindow(AWidget: PGObject): GBoolean;
 function Gtk4IsSpinButton(AWidget: PGObject): GBoolean;
 function Gtk4IsViewPort(AWidget: PGObject): GBoolean;
 function Gtk4IsWidget(AWidget: PGObject): GBoolean;
+{ Pixels per inch as GTK uses it for text (gtk-xft-dpi), 96 when not set. }
+function Gtk4ScreenDPI: Integer;
+{ the same, not rounded: what a pango context is given }
+function Gtk4ScreenDPIF: Double;
 function Gtk4IsGtkWindow(AWidget: PGObject): GBoolean;
 function Gtk4IsGdkPixbuf(AWidget: PGObject): GBoolean;
+{ The pixels of a TGtk4Image (blue first, as cairo has them) for GTK, which
+  reads a GdkPixbuf red first: a new pixbuf, to be released by the caller. }
+function Gtk4PixbufToGdkOrder(APixbuf: PGdkPixbuf): PGdkPixbuf;
 
 function Gtk4WidgetIsA(AWidget: PGtkWidget; AType: TGType): boolean;
 function Get3WidgetClassName(AWidget: PGtkWidget): string;
@@ -302,6 +311,8 @@ function GdkRectFromRect(R: TRect): TGdkRectangle;
 function GtkAllocationFromRect(R: TRect): TGtkAllocation;
 
 function GdkKeyToLCLKey(AValue: Word): Word;
+function GdkKeycodeToLCLKey(AKeycode: guint; ADigitsOnly: Boolean = False): Word;
+function GdkKeyEventToLCLKey(AKeyval, AKeycode: guint): Word;
 function LCLKeyToGdkKeyval(AVK: Word): guint;
 function ShiftStateToGdkMods(AShift: TShiftState): TGdkModifierType;
 function GdkModifierStateToLCL(AState: TGdkModifierType; const AIsKeyEvent: Boolean): PtrInt;
@@ -310,6 +321,7 @@ function GdkModifierStateToShiftState(AState: TGdkModifierType): TShiftState;
 procedure SetWindowCursor(AWindow: PGdkWindow; ACursor: HCursor;
   ARecursive: Boolean; ASetDefault: Boolean);
 procedure SetGlobalCursor(Cursor: HCURSOR);
+procedure Gtk4SetWidgetCursor(AWidget: PGtkWidget; ACursor: PGdkCursor);
 
 type
   Charsetstr = string[15];
@@ -349,7 +361,25 @@ var
 
 function PANGO_PIXELS(d:integer):integer; inline;
 function GetStyleWidget(aStyle: TLazGtkStyle): PGtkWidget;
+function GetStyleWidgetWithName(const WName : String) : PGtkWidget;
 procedure ReleaseAllStyles;
+
+{ Drawing of theme parts outside a widget (ThemeServices, DrawFrameControl) }
+function Gtk4RenderCheckIndicator(cr: Pcairo_t; const R: TRect; ARadio: Boolean;
+  AState: TGtkStateFlags): Boolean;
+procedure Gtk4RenderArrowGlyph(cr: Pcairo_t; const R: TRect; ADirection: Integer;
+  AColor: TColor);
+function Gtk4CheckIndicatorSize(ARadio: Boolean): Integer;
+function Gtk4FindCssNode(AWidget: PGtkWidget; AName: PChar): PGtkWidget;
+function Gtk4RenderStyleNode(cr: Pcairo_t; AWidget: PGtkWidget; const R: TRect;
+  AState: TGtkStateFlags; ABackground, AFrame: Boolean): Boolean;
+function Gtk4StyleNodeColor(AWidget: PGtkWidget; AState: TGtkStateFlags;
+  ADefault: TColor): TColor;
+function Gtk4ThemeNamedColor(AName: PChar; ADefault: TColor): TColor;
+procedure Gtk4RenderGripDots(cr: Pcairo_t; const R: TRect; AColumn: Boolean;
+  AColor: TColor);
+procedure Gtk4RenderCaptionGlyph(cr: Pcairo_t; const R: TRect; AKind: Integer;
+  AColor: TColor);
 
 { Per-GType visual overflow cache — used by WithThemeSpace in preferredSize }
 function GetGTypeOverflow(AType: GType; out ATop, ABottom, ALeft, ARight: Integer): Boolean;
@@ -358,6 +388,29 @@ procedure ClearGTypeOverflowCache;
 
 implementation
 uses LCLProc;
+
+function Gtk4ScreenDPIF: Double;
+var
+  ASettings: PGtkSettings;
+  AValue: gint;
+begin
+  { gtk-xft-dpi: 1024 * dots per inch, -1 when the system gives none (GTK
+    then uses 96). It is per application pixel: the scale factor of a HiDPI
+    monitor is not in it (GDK applies that to the whole surface). }
+  Result := 96;
+  ASettings := gtk_settings_get_default;
+  if ASettings = nil then Exit;
+  AValue := -1;
+  g_object_get(PGObject(ASettings), 'gtk-xft-dpi', [@AValue, nil]);
+  { whatever is set is what GTK lays text out with }
+  if AValue > 0 then
+    Result := AValue / 1024;
+end;
+
+function Gtk4ScreenDPI: Integer;
+begin
+  Result := Round(Gtk4ScreenDPIF);
+end;
 
 function PANGO_PIXELS(d:integer):integer;
 begin
@@ -556,6 +609,46 @@ begin
   Result := (AWidget <> nil) and  g_type_check_instance_is_a(PGTypeInstance(AWidget), gdk_pixbuf_get_type);
 end;
 
+{ The pixel memory of a TGtk4Image is in cairo byte order (blue, green, red,
+  alpha): the DC draws on it as a cairo surface. Handed to GTK as it is - an
+  image of a widget, a window icon, a cursor, a tray icon - red and blue
+  changed places, unless the pixels had been read back from a bitmap before,
+  which swapped them once more (RawImage_DescriptionFromBitmap). Every image
+  given to GTK goes through here. }
+function Gtk4PixbufToGdkOrder(APixbuf: PGdkPixbuf): PGdkPixbuf;
+var
+  W, H, Stride, Channels, x, y: Integer;
+  Row, P: PByte;
+  t: Byte;
+begin
+  Result := nil;
+  if not Gtk4IsGdkPixbuf(PGObject(APixbuf)) then Exit;
+  Result := gdk_pixbuf_copy(APixbuf);
+  if Result = nil then Exit;
+  Channels := gdk_pixbuf_get_n_channels(Result);
+  { only images with an alpha channel are kept that way (CAIRO_FORMAT_ARGB32);
+    one without (CAIRO_FORMAT_RGB24, from gdk_pixbuf_get_from_surface) is
+    red first already }
+  if (gdk_pixbuf_get_bits_per_sample(Result) <> 8) or (Channels <> 4) then Exit;
+  W := gdk_pixbuf_get_width(Result);
+  H := gdk_pixbuf_get_height(Result);
+  Stride := gdk_pixbuf_get_rowstride(Result);
+  Row := PByte(gdk_pixbuf_get_pixels(Result));
+  if Row = nil then Exit;
+  for y := 0 to H - 1 do
+  begin
+    P := Row;
+    for x := 0 to W - 1 do
+    begin
+      t := P[0];
+      P[0] := P[2];
+      P[2] := t;
+      Inc(P, Channels);
+    end;
+    Inc(Row, Stride);
+  end;
+end;
+
 function Gtk4WidgetIsA(AWidget: PGtkWidget; AType: TGType): boolean;
 begin
   Result := (AWidget <> nil) and  g_type_check_instance_is_a(PGTypeInstance(AWidget), AType);
@@ -593,26 +686,26 @@ begin
 end;
 
 function Gtk4TranslateScrollStyle(const SS: TScrollStyle): TGtkScrollStyle;
-  function return(Horiz, Vert: TGtkPolicyType): TGtkScrollStyle;
+  { a procedure: in a nested function Result is its own one, and every style
+    came out as AUTOMATIC, AUTOMATIC }
+  procedure return(Horiz, Vert: TGtkPolicyType);
   begin
-    with Result do begin
-	  Horizontal := Horiz;
-	  Vertical := Vert;
-	end;
+    Result.Horizontal := Horiz;
+    Result.Vertical := Vert;
   end;
 begin
-  with Result do begin
-    Horizontal := GTK_POLICY_AUTOMATIC;
-	Vertical := GTK_POLICY_AUTOMATIC;
-  end;
+  { No bar is EXTERNAL, not NEVER: the wheel and the keyboard still scroll, as
+    in qt5 (QtScrollBarAlwaysOff). NEVER stops the wheel (gtkscrolledwindow.c,
+    may_vscroll) and makes the size of the whole content the minimum size of
+    the widget (gtk_scrolled_window_measure). }
   case SS of
     ssAutoBoth: return(GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-    ssAutoHorizontal: return(GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-    ssAutoVertical: return(GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+    ssAutoHorizontal: return(GTK_POLICY_AUTOMATIC, GTK_POLICY_EXTERNAL);
+    ssAutoVertical: return(GTK_POLICY_EXTERNAL, GTK_POLICY_AUTOMATIC);
     ssBoth: return(GTK_POLICY_ALWAYS, GTK_POLICY_ALWAYS);
-    ssHorizontal: return(GTK_POLICY_ALWAYS, GTK_POLICY_NEVER);
-    ssNone: return(GTK_POLICY_NEVER, GTK_POLICY_NEVER);
-    ssVertical: return(GTK_POLICY_NEVER, GTK_POLICY_ALWAYS);
+    ssHorizontal: return(GTK_POLICY_ALWAYS, GTK_POLICY_EXTERNAL);
+    ssNone: return(GTK_POLICY_EXTERNAL, GTK_POLICY_EXTERNAL);
+    ssVertical: return(GTK_POLICY_EXTERNAL, GTK_POLICY_ALWAYS);
   end;
 end;
 
@@ -663,12 +756,50 @@ begin
   end;
 end;
 
+{ keyval -> LCL virtual key.
+  Letters, digits and space are their own virtual key. The ASCII punctuation
+  keyvals are NOT: 0x2E '.' is VK_DELETE, 0x2D '-' VK_INSERT, 0x27 ''' VK_RIGHT,
+  0x21 '!' VK_PRIOR ... so they are mapped as the US layout has them (the table
+  qt5 and gtk2 report for the same keys). The other keyvals up to 0xFF
+  (Latin-1 letters) keep the old value, as qt5 does. }
 function GdkKeyToLCLKey(AValue: Word): Word;
 begin
-  if AValue <= $FF then
-    exit(AValue);
   Result := VK_UNKNOWN;
   case AValue of
+    Ord('a')..Ord('z'): Result := AValue - 32;
+    Ord('!'): Result := VK_1;
+    Ord('@'): Result := VK_2;
+    Ord('#'): Result := VK_3;
+    Ord('$'): Result := VK_4;
+    Ord('%'): Result := VK_5;
+    Ord('^'): Result := VK_6;
+    Ord('&'): Result := VK_7;
+    Ord('*'): Result := VK_8;
+    Ord('('): Result := VK_9;
+    Ord(')'): Result := VK_0;
+    Ord(';'), Ord(':'): Result := VK_OEM_1;
+    Ord('='), Ord('+'): Result := VK_OEM_PLUS;
+    Ord(','), Ord('<'): Result := VK_OEM_COMMA;
+    Ord('-'), Ord('_'): Result := VK_OEM_MINUS;
+    Ord('.'), Ord('>'): Result := VK_OEM_PERIOD;
+    Ord('/'), Ord('?'): Result := VK_OEM_2;
+    Ord('`'), Ord('~'): Result := VK_OEM_3;
+    Ord('['), Ord('{'): Result := VK_OEM_4;
+    Ord('\'), Ord('|'): Result := VK_OEM_5;
+    Ord(']'), Ord('}'): Result := VK_OEM_6;
+    Ord(''''), Ord('"'): Result := VK_OEM_7;
+    GDK_KEY_Alt_L, GDK_KEY_Alt_R, GDK_KEY_Meta_L, GDK_KEY_Meta_R: Result := VK_MENU;
+    GDK_KEY_ISO_Level3_Shift: Result := VK_RMENU;
+    GDK_KEY_Super_L: Result := VK_LWIN;
+    GDK_KEY_Super_R: Result := VK_RWIN;
+    GDK_KEY_Caps_Lock: Result := VK_CAPITAL;
+    GDK_KEY_Scroll_Lock: Result := VK_SCROLL;
+    GDK_KEY_Pause, GDK_KEY_Break: Result := VK_PAUSE;
+    { measured: gtk2 and qt5 report VK_PRINT for Print, gtk2 also for
+      Alt+Print (Sys_Req) }
+    GDK_KEY_Print, GDK_KEY_Sys_Req: Result := VK_PRINT;
+    GDK_KEY_Cancel: Result := VK_CANCEL;
+    GDK_KEY_Help: Result := VK_HELP;
     GDK_KEY_Return, GDK_KEY_KP_Enter, GDK_KEY_ISO_Enter, GDK_KEY_3270_Enter: Result := VK_RETURN;
     GDK_KEY_Escape: Result := VK_ESCAPE;
     GDK_KEY_BackSpace: Result := VK_BACK;
@@ -700,6 +831,96 @@ begin
       Result := VK_F1 + (AValue - GDK_KEY_KP_F1);
     GDK_KEY_F1 .. GDK_KEY_F30:
       Result:= VK_F1 + (AValue - GDK_KEY_F1);
+  else
+    if AValue <= $FF then
+      Result := AValue;
+  end;
+end;
+
+{ Virtual key of a hardware key, from the keymap entries of its keycode.
+  ADigitsOnly = False: for a keyval that has no virtual key of its own (a
+  Cyrillic or Greek letter, a dead key ...) - the Latin letter, digit or
+  punctuation the same key carries in another group or level, so that Ctrl+S is
+  VK_S on every layout that has a Latin group. Unshifted entries are preferred.
+  ADigitsOnly = True: the digit the key carries unshifted or shifted (levels 0
+  and 1 only), for the digit row of layouts that put symbols on it.
+  VK_UNKNOWN when the key has no such entry. Note: GTK 4.6.9 on Wayland returns
+  the level-0 keyval for every level (gdkkeys-wayland.c), so only unshifted
+  entries can be found there. }
+function GdkKeycodeToLCLKey(AKeycode: guint; ADigitsOnly: Boolean): Word;
+var
+  ADisplay: PGdkDisplay;
+  AKeys: PGdkKeymapKey;
+  AKeyvals: Pguint;
+  N, I, Pass: gint;
+  KV: guint;
+begin
+  Result := VK_UNKNOWN;
+  if AKeycode = 0 then
+    exit;
+  ADisplay := gdk_display_get_default;
+  if ADisplay = nil then
+    exit;
+  AKeys := nil;
+  AKeyvals := nil;
+  N := 0;
+  if not gdk4_display_map_keycode(ADisplay, AKeycode, @AKeys, @AKeyvals, @N) then
+    exit;
+  try
+    if (AKeys = nil) or (AKeyvals = nil) then
+      exit;
+    for Pass := 0 to 1 do
+      for I := 0 to N - 1 do
+      begin
+        if (Pass = 0) and (AKeys[I].level <> 0) then
+          continue;
+        KV := AKeyvals[I];
+        if ADigitsOnly then
+        begin
+          if (AKeys[I].level <= 1) and (KV >= Ord('0')) and (KV <= Ord('9')) then
+          begin
+            Result := Word(KV);
+            exit;
+          end;
+        end
+        else if (KV > 32) and (KV < 127) then
+        begin
+          Result := GdkKeyToLCLKey(Word(KV));
+          exit;
+        end;
+      end;
+  finally
+    if AKeys <> nil then g_free(AKeys);
+    if AKeyvals <> nil then g_free(AKeyvals);
+  end;
+end;
+
+{ The virtual key of a key event: the keyval table, corrected by the keymap.
+  - a keyval without a virtual key takes the Latin entry of its hardware key;
+  - a symbol (ASCII punctuation or a Latin-1 character) on a key that also
+    carries a digit is that digit key: AZERTY has '&' and 'é' on the keys 1
+    and 2, QWERTZ has '/' on Shift+7. Windows, gtk2 and (for Ctrl+Shift+digit)
+    qt5 report the digit there. On the US layout this changes nothing. }
+function GdkKeyEventToLCLKey(AKeyval, AKeycode: guint): Word;
+var
+  KV: guint;
+  D: Word;
+begin
+  KV := AKeyval;
+  if gdk_keyval_is_lower(KV) then
+    KV := gdk_keyval_to_upper(KV);
+  if KV > $FFFF then                { Unicode keysym: does not fit the table }
+    Result := VK_UNKNOWN
+  else
+    Result := GdkKeyToLCLKey(Word(KV));
+  if Result = VK_UNKNOWN then
+    exit(GdkKeycodeToLCLKey(AKeycode, False));
+  if ((KV > 32) and (KV < Ord('0'))) or ((KV > Ord('9')) and (KV < Ord('A'))) or
+     ((KV > Ord('Z')) and (KV < 127)) or ((KV >= $A0) and (KV <= $FF)) then
+  begin
+    D := GdkKeycodeToLCLKey(AKeycode, True);
+    if D <> VK_UNKNOWN then
+      Result := D;
   end;
 end;
 
@@ -737,6 +958,13 @@ begin
     VK_OEM_MINUS:  Result := Ord('-');
     VK_OEM_COMMA:  Result := Ord(',');
     VK_OEM_PERIOD: Result := Ord('.');
+    VK_OEM_1:      Result := Ord(';');
+    VK_OEM_2:      Result := Ord('/');
+    VK_OEM_3:      Result := Ord('`');
+    VK_OEM_4:      Result := Ord('[');
+    VK_OEM_5:      Result := Ord('\');
+    VK_OEM_6:      Result := Ord(']');
+    VK_OEM_7:      Result := Ord('''');
   else
     if AVK <= $FF then
       Result := AVK
@@ -777,7 +1005,9 @@ begin
   if GDK_CONTROL_MASK in AState  then
     Result := Result or MK_CONTROL;
 
-  if GDK_META_MASK in AState  then
+  { Alt is MOD1 (GDK_ALT_MASK). META is a virtual modifier X11 adds next to
+    MOD1 only when Meta shares it; Wayland never adds it while Alt is set. }
+  if GDK_MOD1_MASK in AState  then
     Result := Result or MK_ALT;
 end;
 
@@ -805,7 +1035,7 @@ begin
   if GDK_CONTROL_MASK in AState  then
     Include(Result, ssCtrl);
 
-  if GDK_META_MASK in AState  then
+  if GDK_MOD1_MASK in AState  then
     Include(Result, ssAlt);
 
   if GDK_LOCK_MASK in AState  then
@@ -1098,6 +1328,7 @@ var
   lgs: TLazGtkStyle;
   WidgetName: String;
   AModel: PGMenuModel;
+  APeer: PGtkWidget;
 begin
   Result := nil;
   if (WName='') then exit;
@@ -1120,6 +1351,60 @@ begin
     begin
       StyleObject^.Widget := TGtkNoteBook.new;
       lgs := lgsNotebook;
+    end else
+    if CompareText(WName, LazGtkStyleNames[lgsHScale]) = 0 then
+    begin
+      StyleObject^.Widget := PGtkWidget(gtk_scale_new(GTK_ORIENTATION_HORIZONTAL, nil));
+      lgs := lgsHScale;
+    end else
+    if CompareText(WName, LazGtkStyleNames[lgsVScale]) = 0 then
+    begin
+      StyleObject^.Widget := PGtkWidget(gtk_scale_new(GTK_ORIENTATION_VERTICAL, nil));
+      lgs := lgsVScale;
+    end else
+    if CompareText(WName, LazGtkStyleNames[lgsGroupBox]) = 0 then
+    begin
+      StyleObject^.Widget := PGtkWidget(gtk_frame_new(nil));
+      lgs := lgsGroupBox;
+    end else
+    { styles without a TLazGtkStyle of their own, asked for by name }
+    if CompareText(WName, 'entry') = 0 then
+      StyleObject^.Widget := PGtkWidget(gtk_entry_new)
+    else
+    if CompareText(WName, 'progressbar') = 0 then
+    begin
+      StyleObject^.Widget := PGtkWidget(gtk_progress_bar_new);
+      { with a fraction of 0 the "progress" node is drawn with nothing
+        (measured) }
+      gtk_progress_bar_set_fraction(PGtkProgressBar(StyleObject^.Widget), 0.5);
+    end else
+    if CompareText(WName, 'headerbar') = 0 then
+      StyleObject^.Widget := PGtkWidget(gtk_header_bar_new)
+    else
+    if CompareText(WName, 'notebook tab') = 0 then
+    begin
+      { a tab only exists with a page }
+      StyleObject^.Widget := PGtkWidget(TGtkNoteBook.new);
+      gtk_notebook_append_page(PGtkNotebook(StyleObject^.Widget),
+        PGtkWidget(gtk_box_new(GTK_ORIENTATION_VERTICAL, 0)), nil);
+    end else
+    if CompareText(WName, LazGtkStyleNames[lgsCheckbox]) = 0 then
+    begin
+      StyleObject^.Widget := PGtkWidget(gtk_check_button_new);
+      lgs := lgsCheckbox;
+    end else
+    if CompareText(WName, LazGtkStyleNames[lgsRadiobutton]) = 0 then
+    begin
+      { a check button in a group draws the round indicator (CSS node
+        "radio", gtkcheckbutton.c); the second button of the group lives as
+        long as this one }
+      StyleObject^.Widget := PGtkWidget(gtk_check_button_new);
+      APeer := PGtkWidget(gtk_check_button_new);
+      g_object_ref_sink(PGObject(APeer));
+      gtk4_check_button_set_group(PGtkCheckButton(StyleObject^.Widget), PGtkCheckButton(APeer));
+      g_object_set_data_full(PGObject(StyleObject^.Widget), 'lcl-group-peer', APeer,
+        TGDestroyNotify(@g_object_unref));
+      lgs := lgsRadiobutton;
     end else
     if CompareText(WName, LazGtkStyleNames[lgsWindow]) = 0 then
     begin
@@ -1219,6 +1504,328 @@ begin
     Result := GetStyleWidgetWithName(LazGtkStyleNames[aStyle]);
 end;
 
+procedure Gtk4SetCairoColor(cr: Pcairo_t; AColor: TColor);
+var
+  AC: TColor;
+begin
+  AC := ColorToRGB(AColor);
+  cairo_set_source_rgb(cr, (AC and $FF) / 255, ((AC shr 8) and $FF) / 255,
+    ((AC shr 16) and $FF) / 255);
+end;
+
+{ A state for the style of a style widget, to draw with, and back.
+  gtk_style_context_save is of no use here: the node it draws with is a
+  child of the node of the widget (gtkstylecontext.c, gtk_style_context_save),
+  so a rule with a child selector - "progressbar > trough" - no longer
+  applies to it and the part is drawn with nothing. }
+function Gtk4StyleStatePush(AContext: PGtkStyleContext; AState: TGtkStateFlags): TGtkStateFlags;
+begin
+  Result := gtk_style_context_get_state(AContext);
+  gtk_style_context_set_state(AContext,
+    AState + (Result * [GTK_STATE_FLAG_DIR_LTR, GTK_STATE_FLAG_DIR_RTL]));
+end;
+
+procedure Gtk4StyleStatePop(AContext: PGtkStyleContext; AOldState: TGtkStateFlags);
+begin
+  gtk_style_context_set_state(AContext, AOldState);
+end;
+
+{ The indicator child of the style check button or radio button (CSS node
+  "check" or "radio") and the side of its box. The measured size has the
+  margin of the node in it; the box has not. }
+function Gtk4CheckIndicatorNode(ARadio: Boolean; out ASize: Integer): PGtkWidget;
+var
+  AButton: PGtkWidget;
+  AContext: PGtkStyleContext;
+  AMin, ANat: gint;
+  AMargin: TGtkBorder;
+begin
+  Result := nil;
+  ASize := 0;
+  if ARadio then
+    AButton := GetStyleWidget(lgsRadiobutton)
+  else
+    AButton := GetStyleWidget(lgsCheckbox);
+  if AButton = nil then exit;
+  Result := gtk4_widget_get_first_child(AButton);
+  if Result = nil then exit;
+  AContext := gtk_widget_get_style_context(Result);
+  if AContext = nil then
+  begin
+    Result := nil;
+    exit;
+  end;
+  AMin := 0;
+  ANat := 0;
+  gtk4_widget_measure(Result, GTK_ORIENTATION_HORIZONTAL, -1, @AMin, @ANat, nil, nil);
+  FillChar(AMargin{%H-}, SizeOf(AMargin), 0);
+  gtk_style_context_get_margin(AContext, @AMargin);
+  ASize := ANat - AMargin.left - AMargin.right;
+  if ASize <= 0 then
+    ASize := 14;
+end;
+
+function Gtk4CheckIndicatorSize(ARadio: Boolean): Integer;
+begin
+  if Gtk4CheckIndicatorNode(ARadio, Result) = nil then
+    Result := 14;
+end;
+
+{ The box of a check box or radio button, as the theme draws it: GTK 4 draws
+  it from the style of the indicator child of the check button, not from the
+  button itself - gtk_render_check on the context of the button draws
+  nothing. Drawn in its natural size, centred in R (smaller if R is). False
+  when there is nothing to draw with. }
+function Gtk4RenderCheckIndicator(cr: Pcairo_t; const R: TRect; ARadio: Boolean;
+  AState: TGtkStateFlags): Boolean;
+var
+  AIndicator: PGtkWidget;
+  AContext: PGtkStyleContext;
+  ASize, AMarkW, AMarkH, ALeft, ATop: Integer;
+  X, Y: Double;
+  AOld: TGtkStateFlags;
+  ABorder, APadding: TGtkBorder;
+begin
+  Result := False;
+  if cr = nil then exit;
+  AIndicator := Gtk4CheckIndicatorNode(ARadio, ASize);
+  if AIndicator = nil then exit;
+  ASize := Min(ASize, Min(R.Right - R.Left, R.Bottom - R.Top));
+  if ASize <= 0 then exit;
+  AContext := gtk_widget_get_style_context(AIndicator);
+  AOld := Gtk4StyleStatePush(AContext, AState);
+  X := R.Left + (R.Right - R.Left - ASize) div 2;
+  Y := R.Top + (R.Bottom - R.Top - ASize) div 2;
+  gtk_render_background(AContext, cr, X, Y, ASize, ASize);
+  gtk_render_frame(AContext, cr, X, Y, ASize, ASize);
+  { the mark goes inside border and padding, as GTK draws it
+    (gtkbuiltinicon.c draws into the content size of the widget) }
+  FillChar(ABorder{%H-}, SizeOf(ABorder), 0);
+  FillChar(APadding{%H-}, SizeOf(APadding), 0);
+  gtk_style_context_get_border(AContext, @ABorder);
+  gtk_style_context_get_padding(AContext, @APadding);
+  ALeft := Max(0, ABorder.left + APadding.left);
+  ATop := Max(0, ABorder.top + APadding.top);
+  AMarkW := ASize - ALeft - Max(0, ABorder.right + APadding.right);
+  AMarkH := ASize - ATop - Max(0, ABorder.bottom + APadding.bottom);
+  if (AMarkW > 0) and (AMarkH > 0) then
+  begin
+    X := X + ALeft;
+    Y := Y + ATop;
+    if ARadio then
+      gtk_render_option(AContext, cr, X, Y, AMarkW, AMarkH)
+    else
+      gtk_render_check(AContext, cr, X, Y, AMarkW, AMarkH);
+  end;
+  Gtk4StyleStatePop(AContext, AOld);
+  Result := True;
+end;
+
+{ AWidget or the first widget below it whose CSS node has this name
+  (depth first): the parts of a GTK 4 widget - trough, slider, progress,
+  tab - are child widgets with a style of their own. }
+function Gtk4FindCssNode(AWidget: PGtkWidget; AName: PChar): PGtkWidget;
+var
+  AChild: PGtkWidget;
+  ANodeName: Pgchar;
+begin
+  Result := nil;
+  if AWidget = nil then exit;
+  ANodeName := gtk4_widget_get_css_name(AWidget);
+  if (ANodeName <> nil) and (StrComp(ANodeName, AName) = 0) then
+    exit(AWidget);
+  AChild := gtk4_widget_get_first_child(AWidget);
+  while AChild <> nil do
+  begin
+    Result := Gtk4FindCssNode(AChild, AName);
+    if Result <> nil then exit;
+    AChild := gtk4_widget_get_next_sibling(AChild);
+  end;
+end;
+
+{ Background and/or frame of the style of a widget in a state. False when
+  there is no widget. }
+function Gtk4RenderStyleNode(cr: Pcairo_t; AWidget: PGtkWidget; const R: TRect;
+  AState: TGtkStateFlags; ABackground, AFrame: Boolean): Boolean;
+var
+  AContext: PGtkStyleContext;
+  AOld: TGtkStateFlags;
+begin
+  Result := False;
+  if (cr = nil) or (AWidget = nil) then exit;
+  AContext := gtk_widget_get_style_context(AWidget);
+  if AContext = nil then exit;
+  Result := True;
+  if (R.Right <= R.Left) or (R.Bottom <= R.Top) then exit;
+  AOld := Gtk4StyleStatePush(AContext, AState);
+  if ABackground then
+    gtk_render_background(AContext, cr, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top);
+  if AFrame then
+    gtk_render_frame(AContext, cr, R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top);
+  Gtk4StyleStatePop(AContext, AOld);
+end;
+
+{ The text colour of the style of a widget in a state }
+function Gtk4StyleNodeColor(AWidget: PGtkWidget; AState: TGtkStateFlags;
+  ADefault: TColor): TColor;
+var
+  AContext: PGtkStyleContext;
+  ARGBA: TGdkRGBA;
+  AOld: TGtkStateFlags;
+begin
+  Result := ADefault;
+  if AWidget = nil then exit;
+  AContext := gtk_widget_get_style_context(AWidget);
+  if AContext = nil then exit;
+  AOld := Gtk4StyleStatePush(AContext, AState);
+  gtk_style_context_get_color(AContext, @ARGBA);
+  Gtk4StyleStatePop(AContext, AOld);
+  Result := TGdkRGBAToTColor(ARGBA) and $00FFFFFF;
+end;
+
+{ A named colour of the theme ("borders", "theme_bg_color", ...) }
+function Gtk4ThemeNamedColor(AName: PChar; ADefault: TColor): TColor;
+var
+  AWidget: PGtkWidget;
+  AContext: PGtkStyleContext;
+  ARGBA: TGdkRGBA;
+begin
+  Result := ADefault;
+  AWidget := GetStyleWidget(lgsButton);
+  if AWidget = nil then exit;
+  AContext := gtk_widget_get_style_context(AWidget);
+  if AContext = nil then exit;
+  if gtk_style_context_lookup_color(AContext, AName, @ARGBA) then
+    Result := TGdkRGBAToTColor(ARGBA) and $00FFFFFF;
+end;
+
+{ The grip of a splitter or a tool bar band: a line of dots in the middle of
+  R, one above the other (AColumn) or side by side. GTK 4 has no grip of its
+  own to take from the theme. }
+procedure Gtk4RenderGripDots(cr: Pcairo_t; const R: TRect; AColumn: Boolean;
+  AColor: TColor);
+const
+  DotSize = 2;
+  DotPitch = 4;
+  MaxDots = 5;
+var
+  ACount, ALen, i, X, Y: Integer;
+begin
+  if cr = nil then exit;
+  if (R.Right - R.Left < DotSize) or (R.Bottom - R.Top < DotSize) then exit;
+  if AColumn then
+    ALen := R.Bottom - R.Top
+  else
+    ALen := R.Right - R.Left;
+  ACount := Min(MaxDots, (ALen + DotPitch - DotSize) div DotPitch);
+  if ACount < 1 then exit;
+  ALen := (ACount - 1) * DotPitch + DotSize;
+  cairo_save(cr);
+  Gtk4SetCairoColor(cr, AColor);
+  cairo_new_path(cr);
+  for i := 0 to ACount - 1 do
+  begin
+    if AColumn then
+    begin
+      X := R.Left + (R.Right - R.Left - DotSize) div 2;
+      Y := R.Top + (R.Bottom - R.Top - ALen) div 2 + i * DotPitch;
+    end else
+    begin
+      X := R.Left + (R.Right - R.Left - ALen) div 2 + i * DotPitch;
+      Y := R.Top + (R.Bottom - R.Top - DotSize) div 2;
+    end;
+    cairo_rectangle(cr, X, Y, DotSize, DotSize);
+  end;
+  cairo_fill(cr);
+  cairo_restore(cr);
+end;
+
+{ The sign of a title bar button in the middle of R. AKind: 0 close,
+  1 minimize, 2 maximize, 3 restore. }
+procedure Gtk4RenderCaptionGlyph(cr: Pcairo_t; const R: TRect; AKind: Integer;
+  AColor: TColor);
+var
+  S, D: Integer;
+  X0, Y0, X1, Y1: Double;
+begin
+  if cr = nil then exit;
+  S := Min(R.Right - R.Left, R.Bottom - R.Top) - 2;
+  if S > 9 then S := 9;
+  if S < 3 then exit;
+  { whole pixels, the stroke of one pixel through their middle }
+  X0 := R.Left + (R.Right - R.Left - S) div 2 + 0.5;
+  Y0 := R.Top + (R.Bottom - R.Top - S) div 2 + 0.5;
+  X1 := X0 + S - 1;
+  Y1 := Y0 + S - 1;
+  cairo_save(cr);
+  Gtk4SetCairoColor(cr, AColor);
+  cairo_set_line_width(cr, 1);
+  cairo_new_path(cr);
+  case AKind of
+    0:
+      begin
+        cairo_set_line_width(cr, 1.4);
+        cairo_move_to(cr, X0, Y0); cairo_line_to(cr, X1, Y1);
+        cairo_move_to(cr, X1, Y0); cairo_line_to(cr, X0, Y1);
+      end;
+    1:
+      begin
+        cairo_move_to(cr, X0, Y1); cairo_line_to(cr, X1, Y1);
+      end;
+    2:
+      cairo_rectangle(cr, X0, Y0, X1 - X0, Y1 - Y0);
+  else
+    begin
+      D := S div 4;
+      if D < 1 then D := 1;
+      cairo_rectangle(cr, X0, Y0 + D, X1 - X0 - D, Y1 - Y0 - D);
+      cairo_move_to(cr, X0 + D, Y0 + D); cairo_line_to(cr, X0 + D, Y0);
+      cairo_line_to(cr, X1, Y0); cairo_line_to(cr, X1, Y1 - D);
+      cairo_line_to(cr, X1 - D, Y1 - D);
+    end;
+  end;
+  cairo_stroke(cr);
+  cairo_restore(cr);
+end;
+
+{ A filled triangle in the middle of R. ADirection: 0 up, 1 right, 2 down,
+  3 left. gtk_render_arrow draws the icon of a style context, which the
+  contexts at hand here do not have. The base of the triangle is twice its
+  height, at most 10, and no more than R has room for. }
+procedure Gtk4RenderArrowGlyph(cr: Pcairo_t; const R: TRect; ADirection: Integer;
+  AColor: TColor);
+var
+  CX, CY, S, H: Double;
+  AW, AH: Integer;
+begin
+  if cr = nil then exit;
+  AW := R.Right - R.Left;
+  AH := R.Bottom - R.Top;
+  if (AW <= 0) or (AH <= 0) then exit;
+  if ADirection in [0, 2] then
+    S := Min(AW div 2, AH)
+  else
+    S := Min(AH div 2, AW);
+  if S > 5 then S := 5;
+  if S < 1 then exit;
+  H := S / 2;
+  CX := (R.Left + R.Right) / 2;
+  CY := (R.Top + R.Bottom) / 2;
+  cairo_save(cr);
+  Gtk4SetCairoColor(cr, AColor);
+  cairo_new_path(cr);
+  case ADirection of
+    0: begin cairo_move_to(cr, CX - S, CY + H); cairo_line_to(cr, CX + S, CY + H); cairo_line_to(cr, CX, CY - H); end;
+    1: begin cairo_move_to(cr, CX - H, CY - S); cairo_line_to(cr, CX - H, CY + S); cairo_line_to(cr, CX + H, CY); end;
+    3: begin cairo_move_to(cr, CX + H, CY - S); cairo_line_to(cr, CX + H, CY + S); cairo_line_to(cr, CX - H, CY); end;
+  else
+    begin cairo_move_to(cr, CX - S, CY - H); cairo_line_to(cr, CX + S, CY - H); cairo_line_to(cr, CX, CY + H); end;
+  end;
+  cairo_close_path(cr);
+  cairo_fill(cr);
+  cairo_restore(cr);
+end;
+
 procedure FreeStyleObject(var StyleObject : PStyleObject);
 // internal function to dispose a styleobject
 // it does *not* remove it from the style lists
@@ -1281,20 +1888,131 @@ begin
   if ASetDefault then ;
 end;
 
+{ The global cursor (Screen.Cursor, the drag cursors) has to win over the
+  cursors of the single widgets, as QApplication's override cursor does. GTK4
+  has nothing of the kind: the cursor shown is the one of the widget under the
+  pointer, or of its nearest ancestor that has one - and every LCL control
+  sets one. So while a global cursor is set, every widget that has a cursor
+  of its own shows the global one instead and its own cursor is kept in the
+  widget's data, to be put back afterwards. }
+const
+  Gtk4OvrCursorFlag = 'lcl-ovr-cursor-set';
+  Gtk4OvrCursorSaved = 'lcl-ovr-cursor';
+  Gtk4OvrCursorHandler = 'lcl-ovr-cursor-hid';
+var
+  Gtk4OverrideCursor: PGdkCursor = nil;
+
+procedure Gtk4OvrCursorKeep(AWidget: PGtkWidget; ACursor: PGdkCursor); forward;
+
+{ GtkText and GtkTextView put their "text" cursor back on every state change
+  (the pointer entering is one): what a widget sets while the global cursor
+  is shown becomes its kept cursor }
+procedure Gtk4OvrCursorNotify(AObject: PGObject; {%H-}APSpec: PGParamSpec; {%H-}AData: gpointer); cdecl;
+var
+  Now: PGdkCursor;
+begin
+  if Gtk4OverrideCursor = nil then exit;
+  Now := gtk4_widget_get_cursor(PGtkWidget(AObject));
+  if Now = Gtk4OverrideCursor then exit;
+  Gtk4OvrCursorKeep(PGtkWidget(AObject), Now);
+  gtk4_widget_set_cursor(PGtkWidget(AObject), Gtk4OverrideCursor);
+end;
+
+procedure Gtk4OvrCursorUnref(Data: gpointer); cdecl;
+begin
+  if Data <> nil then
+    g_object_unref(Data);
+end;
+
+procedure Gtk4OvrCursorKeep(AWidget: PGtkWidget; ACursor: PGdkCursor);
+begin
+  if ACursor <> nil then
+    g_object_ref(PGObject(ACursor));
+  g_object_set_data_full(PGObject(AWidget), Gtk4OvrCursorSaved, ACursor, @Gtk4OvrCursorUnref);
+  g_object_set_data(PGObject(AWidget), Gtk4OvrCursorFlag, {%H-}Pointer(1));
+  if g_object_get_data(PGObject(AWidget), Gtk4OvrCursorHandler) = nil then
+    g_object_set_data(PGObject(AWidget), Gtk4OvrCursorHandler,
+      {%H-}Pointer(PtrUInt(g_signal_connect_data(AWidget, 'notify::cursor',
+        TGCallback(@Gtk4OvrCursorNotify), nil, nil, G_CONNECT_DEFAULT))));
+end;
+
+{ what TGtk4Widget.SetCursor calls: while a global cursor is shown the new
+  cursor only replaces the kept one }
+procedure Gtk4SetWidgetCursor(AWidget: PGtkWidget; ACursor: PGdkCursor);
+begin
+  if AWidget = nil then exit;
+  if Gtk4OverrideCursor <> nil then
+  begin
+    Gtk4OvrCursorKeep(AWidget, ACursor);
+    gtk4_widget_set_cursor(AWidget, Gtk4OverrideCursor);
+  end
+  else
+    gtk4_widget_set_cursor(AWidget, ACursor);
+end;
+
+procedure Gtk4OvrCursorWalk(AWidget: PGtkWidget; AIsToplevel: Boolean);
+var
+  Child, Next: PGtkWidget;
+  Own: PGdkCursor;
+begin
+  if Gtk4OverrideCursor <> nil then
+  begin
+    if g_object_get_data(PGObject(AWidget), Gtk4OvrCursorFlag) = nil then
+    begin
+      Own := gtk4_widget_get_cursor(AWidget);
+      if (Own <> nil) or AIsToplevel then
+        Gtk4OvrCursorKeep(AWidget, Own);
+    end;
+    if g_object_get_data(PGObject(AWidget), Gtk4OvrCursorFlag) <> nil then
+      gtk4_widget_set_cursor(AWidget, Gtk4OverrideCursor);
+  end
+  else if g_object_get_data(PGObject(AWidget), Gtk4OvrCursorFlag) <> nil then
+  begin
+    if g_object_get_data(PGObject(AWidget), Gtk4OvrCursorHandler) <> nil then
+    begin
+      g_signal_handler_disconnect(PGObject(AWidget),
+        {%H-}PtrUInt(g_object_get_data(PGObject(AWidget), Gtk4OvrCursorHandler)));
+      g_object_set_data(PGObject(AWidget), Gtk4OvrCursorHandler, nil);
+    end;
+    gtk4_widget_set_cursor(AWidget, PGdkCursor(g_object_get_data(PGObject(AWidget), Gtk4OvrCursorSaved)));
+    g_object_set_data(PGObject(AWidget), Gtk4OvrCursorSaved, nil);
+    g_object_set_data(PGObject(AWidget), Gtk4OvrCursorFlag, nil);
+  end;
+  Child := gtk4_widget_get_first_child(AWidget);
+  while Child <> nil do
+  begin
+    Next := gtk4_widget_get_next_sibling(Child);
+    Gtk4OvrCursorWalk(Child, False);
+    Child := Next;
+  end;
+end;
+
 procedure SetGlobalCursor(Cursor: HCURSOR);
 var
   AList, AItem: PGList;
+  Display: PGdkDisplay;
 begin
-  { GTK4: Set cursor on all toplevel windows }
+  { kept with a reference: the LCL may free the cursor (Screen.Cursors[i] := x)
+    while it is still the global one }
+  if Cursor <> 0 then
+    g_object_ref(PGObject({%H-}PGdkCursor(Cursor)));
+  if Gtk4OverrideCursor <> nil then
+    g_object_unref(PGObject(Gtk4OverrideCursor));
+  Gtk4OverrideCursor := {%H-}PGdkCursor(Cursor);
   AList := gtk_window_list_toplevels;
   AItem := AList;
   while AItem <> nil do
   begin
     if AItem^.Data <> nil then
-      gtk4_widget_set_cursor(PGtkWidget(AItem^.Data), PGdkCursor(Cursor));
+      Gtk4OvrCursorWalk(PGtkWidget(AItem^.Data), True);
     AItem := AItem^.Next;
   end;
   g_list_free(AList);
+  { a wait cursor is usually set right before a long piece of work that does
+    not return to the main loop: send it to the display now }
+  Display := gdk_display_get_default;
+  if Display <> nil then
+    gdk_display_flush(Display);
 end;
 
 { ------------------------------------------------------------------------------

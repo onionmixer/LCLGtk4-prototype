@@ -58,22 +58,6 @@ implementation
 uses
   gtk4procs;
 
-type
-  { Class cracker to access protected GetCachedData / GetCachedDataSize }
-  TCheckListBoxCracker = class(TCustomCheckListBox);
-
-  { Mirror of TCachedItemData declared in checklst.pas implementation section.
-    Used to read check state from LCL cache without triggering WS dispatch.
-    (WS GetState/GetItemEnabled must NOT call ACheckListBox.State[i] or
-     ACheckListBox.ItemEnabled[i] — those dispatch back to WS, causing
-     infinite recursion.) }
-  PGtk4CLBCacheData = ^TGtk4CLBCacheData;
-  TGtk4CLBCacheData = record
-    State: TCheckBoxState;
-    Disabled: Boolean;
-    Header: Boolean;
-  end;
-
 { TGtk4WSCheckListBox }
 
 class function TGtk4WSCustomCheckListBox.CreateHandle(
@@ -82,61 +66,28 @@ begin
   Result := TLCLHandle(TGtk4CheckListBox.Create(AWinControl, AParams));
 end;
 
+{ While the handle exists the LCL item cache is not valid (TCustomListBox.
+  GetCachedData raises), so the widget holds the per-item state: the LCL hands
+  the cached values over after CreateHandle (AssignCacheToItemData) and reads
+  them back before the handle is destroyed (AssignItemDataToCache). }
+
 class function TGtk4WSCustomCheckListBox.GetItemEnabled(
   const ACheckListBox: TCustomCheckListBox; const AIndex: integer): Boolean;
-var
-  ABase: Pointer;
-  AOffset: Integer;
 begin
-  { Read directly from LCL cache via class cracker.
-    ACheckListBox.ItemEnabled[AIndex] must NOT be used here — it dispatches
-    back to this WS method, causing infinite recursion.
-    GetCachedData may raise EInvalidOperation when cache is not yet valid
-    (e.g. during handle creation), so guard with try/except. }
   Result := True;
   if not WSCheckHandleAllocated(ACheckListBox, 'GetItemEnabled') then
     Exit;
-  if (AIndex >= 0) and (AIndex < ACheckListBox.Items.Count) then
-  try
-    ABase := TCheckListBoxCracker(ACheckListBox).GetCachedData(AIndex);
-    if ABase <> nil then
-    begin
-      AOffset := TCheckListBoxCracker(ACheckListBox).GetCachedDataSize
-                 - SizeOf(TGtk4CLBCacheData);
-      Result := not PGtk4CLBCacheData(ABase + AOffset)^.Disabled;
-    end;
-  except
-    { Cache not valid yet (during handle creation) — return default }
-  end;
+  Result := TGtk4CheckListBox(ACheckListBox.Handle).GetItemEnabled(AIndex);
 end;
 
 class function TGtk4WSCustomCheckListBox.GetState(
   const ACheckListBox: TCustomCheckListBox; const AIndex: integer
   ): TCheckBoxState;
-var
-  ABase: Pointer;
-  AOffset: Integer;
 begin
-  { Read directly from LCL cache via class cracker.
-    ACheckListBox.State[AIndex] must NOT be used here — it dispatches
-    back to this WS method, causing infinite recursion (stack overflow).
-    GetCachedData may raise EInvalidOperation when cache is not yet valid
-    (e.g. during handle creation), so guard with try/except. }
   Result := cbUnchecked;
   if not WSCheckHandleAllocated(ACheckListBox, 'GetState') then
     Exit;
-  if (AIndex >= 0) and (AIndex < ACheckListBox.Items.Count) then
-  try
-    ABase := TCheckListBoxCracker(ACheckListBox).GetCachedData(AIndex);
-    if ABase <> nil then
-    begin
-      AOffset := TCheckListBoxCracker(ACheckListBox).GetCachedDataSize
-                 - SizeOf(TGtk4CLBCacheData);
-      Result := PGtk4CLBCacheData(ABase + AOffset)^.State;
-    end;
-  except
-    { Cache not valid yet (during handle creation) — return default }
-  end;
+  Result := TGtk4CheckListBox(ACheckListBox.Handle).GetItemState(AIndex);
 end;
 
 class procedure TGtk4WSCustomCheckListBox.SetItemEnabled(
@@ -145,10 +96,7 @@ class procedure TGtk4WSCustomCheckListBox.SetItemEnabled(
 begin
   if not WSCheckHandleAllocated(ACheckListBox, 'SetItemEnabled') then
     Exit;
-  if (AIndex < 0) or (AIndex >= ACheckListBox.Items.Count) then
-    Exit;
-  { State is stored in LCL. Trigger visual refresh via queue_draw. }
-  TGtk4CheckListBox(ACheckListBox.Handle).GetContainerWidget^.queue_draw;
+  TGtk4CheckListBox(ACheckListBox.Handle).SetItemEnabled(AIndex, AEnabled);
 end;
 
 class procedure TGtk4WSCustomCheckListBox.SetState(
@@ -157,10 +105,7 @@ class procedure TGtk4WSCustomCheckListBox.SetState(
 begin
   if not WSCheckHandleAllocated(ACheckListBox, 'SetState') then
     Exit;
-  if (AIndex < 0) or (AIndex >= ACheckListBox.Items.Count) then
-    Exit;
-  { State is stored in LCL. Trigger visual refresh via queue_draw. }
-  TGtk4CheckListBox(ACheckListBox.Handle).GetContainerWidget^.queue_draw;
+  TGtk4CheckListBox(ACheckListBox.Handle).SetItemState(AIndex, AState);
 end;
 
 end.

@@ -150,7 +150,38 @@ type
   end;
 
 implementation
-uses Math, SysUtils, LazGio2, LazGObject2, gtk4procs;
+uses Math, SysUtils, LazGio2, LazGObject2, gtk4procs, gtk4wsmenus;
+
+type
+  { FindNextControl(nil, True, True, False) is what the private
+    TCustomForm.FindDefaultForActiveControl returns }
+  TGtk4CustomFormAccess = class(TCustomForm);
+
+{ "map" of a form's window, after GTK has mapped it and its children and
+  before gtk_window_show picks a focus widget itself (it does so only when
+  the window has none): the form's own first control gets the focus. Once. }
+procedure Gtk4FormFirstFocusMapCB(AWidget: PGtkWidget; AData: gpointer); cdecl;
+var
+  AForm: TCustomForm;
+  AFirst: TWinControl;
+begin
+  g_signal_handlers_disconnect_matched(PGObject(AWidget),
+    [G_SIGNAL_MATCH_FUNC, G_SIGNAL_MATCH_DATA], 0, 0, nil,
+    @Gtk4FormFirstFocusMapCB, AData);
+  if not Gtk4IsLiveWidgetPointer(AData) then Exit;
+  if TGtk4Widget(AData).Widget <> AWidget then Exit;
+  if not (TGtk4Widget(AData).LCLObject is TCustomForm) then Exit;
+  AForm := TCustomForm(TGtk4Widget(AData).LCLObject);
+  if [csDesigning, csDestroying] * AForm.ComponentState <> [] then Exit;
+  if not Gtk4IsGtkWindow(AWidget) then Exit;
+  if gtk_window_get_focus(PGtkWindow(AWidget)) <> nil then Exit;
+  AFirst := AForm.ActiveControl;
+  if AFirst = nil then
+    AFirst := TGtk4CustomFormAccess(AForm).FindNextControl(nil, True, True, False);
+  if (AFirst <> nil) and (AFirst <> AForm) and AFirst.HandleAllocated
+  and AFirst.CanFocus then
+    TGtk4Widget(AFirst.Handle).SetFocus;
+end;
 
 { TGtk4WSScrollingWinControl }
 
@@ -188,6 +219,17 @@ begin
   Result := True;
 end;
 
+const
+  { used at handle creation and by SetFormBorderStyle }
+  FormResizableMap: array[TFormBorderStyle] of gboolean = (
+    False, // bsNone
+    False, // bsSingle
+    True,  // bsSizeable
+    False, // bsDialog
+    False, // bsToolWindow
+    True   // bsSizeToolWin
+  );
+
 class function TGtk4WSCustomForm.CreateHandle(const AWinControl: TWinControl;
   const AParams: TCreateParams): TLCLHandle;
 var
@@ -210,7 +252,19 @@ begin
     AGtkWindow := PGtkWindow(AWidget);
     AWindow.Title := AWinControl.Caption;
 
-    AGtkWindow^.set_resizable(True);
+    { BorderStyle and BorderIcons as the run time setters apply them
+      (SetFormBorderStyle, SetBorderIcons); a form in the designer stays
+      resizable and closable. }
+    if (AWinControl is TCustomForm)
+    and not (csDesigning in AWinControl.ComponentState) then
+    begin
+      AGtkWindow^.set_resizable(
+        FormResizableMap[TCustomForm(AWinControl).BorderStyle]);
+      gtk_window_set_deletable(AGtkWindow,
+        biSystemMenu in TCustomForm(AWinControl).BorderIcons);
+    end
+    else
+      AGtkWindow^.set_resizable(True);
     { GTK4: set_has_resize_grip removed }
   end;
 
@@ -312,7 +366,7 @@ end;
 
 class procedure TGtk4WSCustomForm.ShowHide(const AWinControl: TWinControl);
 var
-  AForm, OtherForm: TCustomForm;
+  AForm, OtherForm, APopupParent: TCustomForm;
   AWindow: PGtkWindow;
   i: Integer;
   ShouldBeVisible: Boolean;
@@ -335,6 +389,8 @@ begin
     AWindow := nil;
 
   ShouldBeVisible:=AForm.HandleObjectShouldBeVisible;
+  if not ShouldBeVisible then
+    Gtk4ReleaseCaptureOfHidden(AGtk4Widget);
   if (fsModal in AForm.FormState) and ShouldBeVisible and (AWindow<>nil) then
   begin
     { GTK4: set_type_hint removed (GDK_WINDOW_TYPE_HINT_DIALOG) }
@@ -346,7 +402,82 @@ begin
   if ShouldBeVisible and (AWindow <> nil) and (AGtk4Widget is TGtk4Window)
      and Gtk4FormIsPopup(AForm) then
     TGtk4Window(AGtk4Widget).PreparePopupShow;
+  { PopupMode/PopupParent given before the handle existed: the LCL calls
+    SetRealPopupParent only for later changes, so apply it when the form is
+    shown, before it is mapped (same conditions as gtk2). }
+  if ShouldBeVisible and (AWindow <> nil)
+  and not (csDesigning in AForm.ComponentState)
+  and not (AForm.FormStyle in fsAllStayOnTop)
+  and not (fsModal in AForm.FormState)
+  and not Gtk4FormIsPopup(AForm) then
+  begin
+    APopupParent := AForm.GetRealPopupParent;
+    if APopupParent <> nil then
+      SetRealPopupParent(AForm, APopupParent);
+  end;
+  { A modal form belongs to the form that was active (GetRealPopupParent
+    answers that for modal forms whatever PopupMode is). Without it the
+    window manager knows no relation and puts the main window above the
+    modal one when the user clicks it: the application looks frozen. Only
+    a parent that is shown; a nested modal form is handled below. }
+  if ShouldBeVisible and (AWindow <> nil)
+  and not (csDesigning in AForm.ComponentState)
+  and (fsModal in AForm.FormState)
+  and not Gtk4FormIsPopup(AForm) then
+  begin
+    APopupParent := AForm.GetRealPopupParent;
+    if (APopupParent <> nil) and APopupParent.HandleAllocated
+    and TGtk4Widget(APopupParent.Handle).Visible then
+      SetRealPopupParent(AForm, APopupParent);
+  end;
+  { The menu bar gets its items in an idle callback, and the window its
+    height for the bar with them. After the window is on the screen that
+    change races with the first placement by the window manager and is lost
+    (measured under mutter: the window stayed without the height of the
+    bar): build the menu before the window is mapped. The new size is
+    reported to the form: what its handlers did is read again. }
+  if ShouldBeVisible and (AWindow <> nil) and (AForm.Menu <> nil)
+  and not PGtkWidget(AWindow)^.get_mapped then
+  begin
+    Gtk4FlushDeferredMenuRebuilds;
+    if not AWinControl.HandleAllocated
+    or (TGtk4Widget(AWinControl.Handle) <> AGtk4Widget) then
+      Exit;
+    ShouldBeVisible := AForm.HandleObjectShouldBeVisible;
+  end;
+  { A window that is shown without a focus widget gets one from GTK: the
+    first widget that takes the focus (gtk_window_show, move_focus). That
+    reached the form as "this control has the focus" and replaced the
+    control the form wanted - ActiveControl given at creation or in OnShow,
+    or the first control in tab order (measured; gtk2 and qt5 start with
+    the control of the form). In the one case where GTK would choose, the
+    window is given that control at the place where GTK chooses: when it
+    has been mapped (Gtk4FormFirstFocusMapCB). Not before it is shown: the
+    widgets are not realized then, and an input method that is told of the
+    focus of a text widget without a window does not serve it (measured:
+    fcitx5 stayed off in the first edit of a form). }
+  if ShouldBeVisible and (AWindow <> nil)
+  and not (csDesigning in AForm.ComponentState)
+  and (AForm.Parent = nil)
+  and not PGtkWidget(AWindow)^.get_mapped
+  and (gtk_window_get_focus(AWindow) = nil) then
+  begin
+    g_signal_handlers_disconnect_matched(PGObject(AWindow),
+      [G_SIGNAL_MATCH_FUNC, G_SIGNAL_MATCH_DATA], 0, 0, nil,
+      @Gtk4FormFirstFocusMapCB, AGtk4Widget);
+    g_signal_connect_data(PGObject(AWindow), 'map',
+      TGCallback(@Gtk4FormFirstFocusMapCB), AGtk4Widget, nil, [G_CONNECT_AFTER]);
+  end;
+  if ShouldBeVisible then
+    Gtk4HideInvisibleChildren(AForm);
   AGtk4Widget.Visible := ShouldBeVisible;
+  { the form's first control got the focus in there
+    (Gtk4FormFirstFocusMapCB): its handlers may have recreated the handle
+    or freed the form (then the wrapper is gone, and nothing else is read) }
+  if not Gtk4IsLiveWidgetPointer(AGtk4Widget)
+  or not AWinControl.HandleAllocated
+  or (TGtk4Widget(AWinControl.Handle) <> AGtk4Widget) then
+    Exit;
   if AGtk4Widget.Visible then
   begin
     if (fsModal in AForm.FormState) and (Application.ModalLevel > 0) and (AWindow<>nil) then
@@ -416,6 +547,35 @@ begin
       if AGtk4Widget is TGtk4Window then
         TGtk4Window(AGtk4Widget).ConnectAfterPaint;
 
+      { What the window manager has to be told again after each map
+        (stay-on-top, skip-taskbar, icon), and the minimize notification of
+        the surface, which exists only now. Override-redirect popups are not
+        managed. }
+      if (AGtk4Widget is TGtk4Window)
+      and not (csDesigning in AForm.ComponentState)
+      and not Gtk4FormIsPopup(AForm) then
+      begin
+        TGtk4Window(AGtk4Widget).StayOnTop := AForm.FormStyle in fsAllStayOnTop;
+        TGtk4Window(AGtk4Widget).ApplyWindowHints;
+        TGtk4Window(AGtk4Widget).ConnectSurfaceState;
+        { the window manager chose a place when it mapped the window: move
+          it to the position the form has (X11 only) }
+        { ... except the first time for poDefault/poDefaultPosOnly, which
+          mean that the window manager decides; the place it chose reaches
+          the form through the move notification }
+        if TGtk4Window(AGtk4Widget).PlacedOnce
+        or not (AForm.Position in [poDefault, poDefaultPosOnly]) then
+          TGtk4Window(AGtk4Widget).PlaceFrame(AForm.Left, AForm.Top, True);
+        TGtk4Window(AGtk4Widget).PlacedOnce := True;
+      end;
+
+      { SetFocus in OnShow. Handlers of the program run here: the form can be
+        gone, or have another window, after it }
+      Gtk4TellUntoldFocus(AGtk4Widget, Gtk4FormIsPopup(AForm));
+      if not Gtk4IsLiveWidgetPointer(AGtk4Widget)
+      or (AGtk4Widget.Widget <> PGtkWidget(AWindow)) then
+        exit;
+
       { GTK4: Schedule a deferred re-layout for DECORATED windows only.
         During the initial show sequence, constraint cycling changes the
         window's default_size multiple times.  The LCL dimensions are correct,
@@ -451,6 +611,9 @@ begin
     AWindow := PGtkWindow(AGtk4Widget.Widget);
     { Remove modal state so the parent windows become interactive again }
     AWindow^.set_modal(False);
+    { the parent given for the modal show is not one the form asked for }
+    if ACustomForm.PopupMode = pmNone then
+      AWindow^.set_transient_for(nil);
   end;
 end;
 
@@ -461,6 +624,7 @@ function Gtk4DropFilesCB({%H-}target: PGtkEventController; value: PGValue;
   {%H-}x: gdouble; {%H-}y: gdouble; Data: gpointer): gboolean; cdecl;
 var
   AFileList: Pointer;
+  AList: PGSList;
   ANode: PGSList;
   APath: PgChar;
   Files: array of String;
@@ -472,11 +636,17 @@ begin
   AFileList := g_value_get_boxed(value);
   if AFileList = nil then exit;
 
-  ANode := gdk4_file_list_get_files(AFileList);
+  { (transfer container): the list nodes are ours, the GFiles are not }
+  AList := gdk4_file_list_get_files(AFileList);
+  ANode := AList;
   SetLength(Files{%H-}, 0);
   while ANode <> nil do
   begin
     APath := g_file_get_path(PGFile(ANode^.data));
+    { no local path (sftp://, http://, ...): hand over the URI, as qt5 and
+      gtk2 do, instead of dropping the item }
+    if APath = nil then
+      APath := g_file_get_uri(PGFile(ANode^.data));
     if APath <> nil then
     begin
       SetLength(Files, Length(Files) + 1);
@@ -485,6 +655,7 @@ begin
     end;
     ANode := ANode^.next;
   end;
+  g_slist_free(AList);
 
   if Length(Files) > 0 then
   begin
@@ -519,10 +690,19 @@ begin
   begin
     { GTK4: Create GtkDropTarget accepting GDK_TYPE_FILE_LIST.
       The 'drop' signal provides a GValue containing GdkFileList. }
+    { All three actions, like qt5: GTK picks COPY whenever the source offers
+      it (so a file manager keeps its file), MOVE or LINK only for a source
+      that offers nothing else. }
     AController := gtk4_drop_target_new(gdk4_file_list_get_type,
-      [GDK_ACTION_COPY, GDK_ACTION_MOVE]);
+      [GDK_ACTION_COPY, GDK_ACTION_MOVE, GDK_ACTION_LINK]);
     g_signal_connect_data(AController, 'drop',
       TGCallback(@Gtk4DropFilesCB), AForm, nil, G_CONNECT_DEFAULT);
+    { Before the children: GtkText and GtkTextView have a drop target of
+      their own that takes a file list as text, so files dropped on a TEdit
+      or TMemo of the form went into the text and OnDropFiles never came
+      (measured; qt5 hands them to the form). Drags that carry no files are
+      not accepted here and still reach the child. }
+    gtk_event_controller_set_propagation_phase(AController, GTK_PHASE_CAPTURE);
     gtk4_widget_add_controller(AGtk4Widget.Widget, AController);
     { Store controller ref so we can remove it later }
     g_object_set_data(PGObject(AGtk4Widget.Widget), 'lcl-drop-files', AController);
@@ -550,15 +730,6 @@ end;
 
 class procedure TGtk4WSCustomForm.SetFormBorderStyle(const AForm: TCustomForm;
   const AFormBorderStyle: TFormBorderStyle);
-const
-  FormResizableMap: array[TFormBorderStyle] of gboolean = (
-    False, // bsNone
-    False, // bsSingle
-    True,  // bsSizeable
-    False, // bsDialog
-    False, // bsToolWindow
-    True   // bsSizeToolWin
-  );
 var
   AWindow: PGtkWindow;
   AGtk4Widget: TGtk4Widget;
@@ -581,7 +752,17 @@ begin
   { GTK4 4.6 has no gtk_window_set_keep_above (added in later versions).
     Do NOT call present() — it both raises AND focuses the window, causing
     focus bouncing between stay-on-top forms (Object Inspector vs Main Window).
-    Stay-on-top behavior is not available in GTK4 4.6. }
+    On X11 the window manager is asked directly (TGtk4Window.X11SetAbove);
+    elsewhere stay-on-top is not available. }
+  if not WSCheckHandleAllocated(AForm, 'SetFormStyle') then
+    Exit;
+  if csDesigning in AForm.ComponentState then
+    Exit;
+  if (AFormStyle in fsAllStayOnTop) = (AOldFormStyle in fsAllStayOnTop) then
+    Exit;
+  if not (TGtk4Widget(AForm.Handle) is TGtk4Window) or Gtk4FormIsPopup(AForm) then
+    Exit;
+  TGtk4Window(AForm.Handle).StayOnTop := AFormStyle in fsAllStayOnTop;
 end;
     
 class procedure TGtk4WSCustomForm.SetIcon(const AForm: TCustomForm; const Small, Big: HICON);
@@ -790,6 +971,8 @@ begin
     end;
     TGtk4Window(AWidget).PrepareTooltipShow;
   end;
+  if ShouldBeVisible then
+    Gtk4HideInvisibleChildren(AWinControl);
   AWidget.Visible := ShouldBeVisible;
   if AWidget.Visible and (AWidget is TGtk4Window) then
   begin

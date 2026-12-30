@@ -21,6 +21,21 @@ end;
 
 { ---- Caret support ---- }
 
+function gtk4_g_main_depth: gint; cdecl; external LazGLib2_library name 'g_main_depth';
+procedure gtk4_g_source_set_ready_time(source: Pointer; ready_time: gint64); cdecl; external LazGLib2_library name 'g_source_set_ready_time';
+
+var
+  Gtk4TimerPass: QWord = 0;        { the running pass of Gtk4DrainMainContext, 0: none }
+  Gtk4TimerPassLast: QWord = 0;
+  Gtk4TimerLoopDepth: gint = -1;   { g_main_depth at the call of that pass or of AppWaitMessage, -1: neither runs }
+  Gtk4TimerPassHeld: Boolean = False; { a timer was due again in that pass }
+  Gtk4TimerRound: QWord = 1;       { in other loops: goes on when the rest had its turn }
+  Gtk4TimerRoundMark: guint = 0;   { the idle source that says so }
+  Gtk4TimerEnded: QWord = 0;       { when a handler of a timer returned last }
+
+const
+  Gtk4TimerRestMs = 30;            { the turn of the rest, at most, when timers wait for it }
+
 function Gtk4CaretBlinkTimerCB(Data: gpointer): gboolean; cdecl;
 var
   WS: TGtk4WidgetSet;
@@ -65,6 +80,9 @@ begin
 end;
 
 procedure TGtk4WidgetSet.DrawCaret(cr: Pcairo_t; AWidget: TGtk4Widget);
+var
+  AColor: TColor;
+  ALight: Boolean;
 begin
   with FCaret do
   begin
@@ -72,11 +90,22 @@ begin
     if TGtk4Widget(Handle) <> AWidget then Exit;
     if not Visible then Exit;
     if BlinkHide then Exit;
-    { GTK4 snapshot cairo: CAIRO_OPERATOR_DIFFERENCE zeroes alpha on opaque
-      surfaces → caret invisible. Use explicit OVER with solid black instead. }
+    { White on a dark control, black otherwise: a black caret cannot be seen
+      in an editor with a dark colour scheme. (Inverting what is below, as
+      qt5 does, is not possible here: CAIRO_OPERATOR_DIFFERENCE finds nothing
+      below - measured: the caret came out white on every background.) }
+    ALight := False;
+    if AWidget.LCLObject <> nil then
+    begin
+      AColor := ColorToRGB(AWidget.LCLObject.GetRGBColorResolvingParent);
+      ALight := (Red(AColor) * 299 + Green(AColor) * 587 + Blue(AColor) * 114) < 128000;
+    end;
     cairo_save(cr);
     cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0);
+    if ALight then
+      cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 1.0)
+    else
+      cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0);
     cairo_rectangle(cr, X, Y, Width, Height);
     cairo_fill(cr);
     cairo_restore(cr);
@@ -328,6 +357,17 @@ begin
 end;
 {$ENDIF}
 
+{ fsUnderline / fsStrikeOut (TGtk4Widget.SetLclFont): CSS does not inherit
+  text-decoration, and these controls draw their text with labels inside. The
+  rules reach the labels of the control itself, not those of LCL children. }
+function Gtk4DecorationCss(const AClass, ALine: String): String;
+begin
+  Result := 'button.' + AClass + ' label, checkbutton.' + AClass + ' label, '
+    + 'listview.' + AClass + ' label, gridview.' + AClass + ' label, columnview.' + AClass + ' label, '
+    + 'frame.' + AClass + ' > label, notebook.' + AClass + ' > header tab label '
+    + '{ text-decoration-line: ' + ALine + '; } ';
+end;
+
 constructor TGtk4WidgetSet.Create;
 var
   i: Integer;
@@ -407,6 +447,15 @@ begin
       only sbsNone (suppress) and sbsSunken (inset) need explicit rules. }
     + '.lcl-static-none { border-style: none; } '
     + '.lcl-static-sunken { border-style: inset; border-width: 2px; } '
+    { Owner-drawn list rows (TListBox/TCheckListBox lbOwnerDraw*, the list of
+      an editable owner-drawn combo): the row is exactly the item the LCL
+      measures and paints, without the theme's padding around it. }
+    + 'listview.lcl-ownerdraw > row, gridview.lcl-ownerdraw > child { padding: 0; min-height: 0; } '
+    { a check list in columns: the theme puts a 12px margin around the cell's box }
+    + 'gridview.lcl-ownerdraw > child box { margin: 0; } '
+    + Gtk4DecorationCss('lcl-underline', 'underline')
+    + Gtk4DecorationCss('lcl-strikeout', 'line-through')
+    + Gtk4DecorationCss('lcl-underline-strikeout', 'underline line-through')
   ), -1, nil);
   gtk4_style_context_add_provider_for_display(gdk4_display_get_default(),
                                PGtkStyleProvider(FLclCssProvider),
@@ -440,7 +489,10 @@ begin
   Styles := nil;
   FreeStockItems;
   Gtk4Destroy;
-  FTimerData.Free;
+  FreeAndNil(FTimerData);
+  if Gtk4TimerRoundMark <> 0 then
+    g_source_remove(Gtk4TimerRoundMark);
+  Gtk4TimerRoundMark := 0;
   Gtk4DefaultContext.Free;
   Gtk4ScreenContext.Free;
   if Assigned(CharSetEncodingList) then
@@ -532,36 +584,88 @@ begin
     ALoop;
 end;
 
+procedure Gtk4ReleaseHeldTimers;
+var
+  i: Integer;
+  Info: PGtkITimerInfo;
+  Source: PGSource;
+begin
+  if FTimerData = nil then exit;
+  for i := 0 to FTimerData.Count - 1 do
+  begin
+    Info := PGtkITimerInfo(FTimerData[i]);
+    if not Info^.Held then Continue;
+    Info^.Held := False;
+    Source := g_main_context_find_source_by_id(g_main_context_default, Info^.TimerHandle);
+    if Source <> nil then
+      gtk4_g_source_set_ready_time(Source, 0); { due now }
+  end;
+end;
+
+{ A timer whose handler takes longer than its interval is due again as soon as it returns. GLib dispatches the
+  highest priority only, and timers have a higher one than painting and posted messages: without a limit such a
+  timer keeps the loop here for ever, and nothing else runs (no painting, no PostMessage, no OnIdle, no end after
+  Application.Terminate). So a timer fires once in a pass; when it is due again it waits for the end of the pass.
+  That comes when nothing else is pending, or after Gtk4TimerRestMs: painting can be without an end, too. }
+procedure Gtk4DrainMainContext(AMax: Integer);
+var
+  SavedPass: QWord;
+  SavedDepth: gint;
+  SavedHeld: Boolean;
+begin
+  SavedPass := Gtk4TimerPass;
+  SavedDepth := Gtk4TimerLoopDepth;
+  SavedHeld := Gtk4TimerPassHeld;
+  Gtk4TimerPassHeld := False;
+  Inc(Gtk4TimerPassLast);
+  Gtk4TimerPass := Gtk4TimerPassLast;
+  Gtk4TimerLoopDepth := gtk4_g_main_depth;
+  try
+    while (AMax > 0) and g_main_context_pending(g_main_context_default) do
+    begin
+      g_main_context_iteration(g_main_context_default, False);
+      Dec(AMax);
+      if Gtk4TimerPassHeld and (GetTickCount64 - Gtk4TimerEnded >= Gtk4TimerRestMs) then
+        Break;
+    end;
+  finally
+    Gtk4TimerPass := SavedPass;
+    Gtk4TimerLoopDepth := SavedDepth;
+    Gtk4TimerPassHeld := SavedHeld;
+    Gtk4ReleaseHeldTimers;
+  end;
+end;
+
 procedure TGtk4WidgetSet.AppWaitMessage;
+var
+  SavedPass: QWord;
+  SavedDepth: gint;
 begin
   {$IFDEF GTK4DEBUGCORE}
   DebugLn('TGtk4WidgetSet.AppWaitMessage');
   {$ENDIF}
   // GTK4: gtk_main_iteration removed, use GLib main context
-  g_main_context_iteration(g_main_context_default, True);
+  SavedPass := Gtk4TimerPass;
+  SavedDepth := Gtk4TimerLoopDepth;
+  Gtk4TimerPass := 0; { one iteration only: no limit for the timers }
+  Gtk4TimerLoopDepth := gtk4_g_main_depth;
+  try
+    g_main_context_iteration(g_main_context_default, True);
+  finally
+    Gtk4TimerPass := SavedPass;
+    Gtk4TimerLoopDepth := SavedDepth;
+  end;
 end;
 
 procedure TGtk4WidgetSet.AppProcessMessages;
 const
   MAX_MAIN_CONTEXT_DRAIN = 10000;
-var
-  IterCount: Integer;
-  Pending: gboolean;
 begin
   {$IFDEF GTK4DEBUGCORE}
   DebugLn('TGtk4WidgetSet.AppProcessMessages');
   {$ENDIF}
   // GTK4: gtk_events_pending/gtk_main_iteration_do removed
-  Pending := g_main_context_pending(g_main_context_default);
-  IterCount := 0;
-  while Pending do
-  begin
-    g_main_context_iteration(g_main_context_default, False);
-    Inc(IterCount);
-    if IterCount >= MAX_MAIN_CONTEXT_DRAIN then
-      Break;
-    Pending := g_main_context_pending(g_main_context_default);
-  end;
+  Gtk4DrainMainContext(MAX_MAIN_CONTEXT_DRAIN);
   { GTK4: Process deferred mouse events AFTER g_main_context_iteration has
     fully returned. This ensures we are outside GLib event dispatch, so if
     a deferred click triggers a modal dialog, DoExecute's nested event loop
@@ -619,11 +723,17 @@ begin
       (TGtk4Widget(AForm.Handle).Visible) and
       not (AForm.FormStyle in [fsMDIChild, fsSplash]) and
       not (AForm.BorderStyle in [bsNone]) then
-        { GTK4: deiconify removed. Use unminimize instead of present().
-          present() both raises AND focuses the window, causing focus bouncing
-          between multiple windows. unminimize only restores from minimized
-          state without stealing focus (matches GTK2's deiconify behavior). }
+      begin
+        { GTK4: deiconify removed. unminimize only clears GTK's own request
+          (measured under mutter: the window stays iconic), so a window that
+          is really minimized is presented, which is what restores it. A
+          window that is not minimized is left alone: present() both raises
+          AND focuses, causing focus bouncing between multiple windows. }
         gtk_window_unminimize(PGtkWindow(TGtk4Window(AForm.Handle).Widget));
+        if TGtk4Widget(AForm.Handle).IsIconic
+        and Gtk4WindowCanPresent(TGtk4Widget(AForm.Handle)) then
+          PGtkWindow(TGtk4Window(AForm.Handle).Widget)^.present;
+      end;
   end;
 end;
 
@@ -656,10 +766,9 @@ end;
 
 procedure TGtk4WidgetSet.AppSetTitle(const ATitle: string);
 begin
-  if Assigned(Application.MainForm) and (Application.MainForm.HandleAllocated) then
-  begin
-    TGtk4Window(Application.MainForm.Handle).Title := ATitle;
-  end;
+  { Nothing to do: there is no application window apart from the forms, and
+    writing the title into the main form replaced its Caption (qt5 and gtk2
+    leave the forms alone as well). }
 end;
 
 function TGtk4WidgetSet.AppRemoveStayOnTopFlags(const ASystemTopAlso: Boolean
@@ -674,6 +783,11 @@ begin
   if Screen = nil then Exit;
   if FStayOnTopList = nil then
     FStayOnTopList := TFPList.Create;
+  { The LCL calls this once per modal level (and when the application is
+    deactivated) and the restore as often; the flags come back with the
+    last restore, not with the first (a nested modal form that closes must
+    not put a stay-on-top form above the modal form that is still open). }
+  Inc(FStayOnTopSuspend);
 
   if ASystemTopAlso then
     TopForms := fsAllStayOnTop
@@ -692,9 +806,11 @@ begin
       W := PGtkWindow(TGtk4Widget(AForm.Handle).Widget);
       if FStayOnTopList.IndexOf(W) < 0 then
         FStayOnTopList.Add(W);
-      { GTK4 4.6 has no gtk_window_set_keep_above (added in later versions).
-        Modal dialogs use set_modal+set_transient_for which ensures they
-        appear above parent windows without needing to lower stay-on-top. }
+      { GTK4 4.6 has no gtk_window_set_keep_above; on X11 the state is
+        changed through the window manager (no-op elsewhere). The form keeps
+        its wanted state, only the X state is dropped until the restore. }
+      if TGtk4Widget(AForm.Handle) is TGtk4Window then
+        TGtk4Window(AForm.Handle).X11SetAbove(False);
     end;
   end;
 end;
@@ -704,38 +820,42 @@ function TGtk4WidgetSet.AppRestoreStayOnTopFlags(const ASystemTopAlso: Boolean
 var
   i: Integer;
   AForm: TCustomForm;
-  W: PGtkWindow;
-  TopForms: set of TFormStyle;
 begin
   Result := True;
   if (Screen = nil) or (FStayOnTopList = nil) then Exit;
 
-  if ASystemTopAlso then
-    TopForms := fsAllStayOnTop
-  else
-    TopForms := fsAllNonSystemStayOnTop;
+  if FStayOnTopSuspend > 0 then
+    Dec(FStayOnTopSuspend);
+  if FStayOnTopSuspend > 0 then Exit;
 
+  { the last restore: every flag that was taken away comes back, whatever
+    this call names, and so does the flag of a form that was shown or made
+    stay-on-top meanwhile (it is not in the list) }
   for i := Screen.CustomFormZOrderCount - 1 downto 0 do
   begin
     AForm := Screen.CustomFormsZOrdered[i];
     if AForm.HandleAllocated and (AForm.Parent = nil) and
       not (csDesigning in AForm.ComponentState) and
-      (AForm.FormStyle in TopForms) and
+      (AForm.FormStyle in fsAllStayOnTop) and
       TGtk4Widget(AForm.Handle).Visible and
       not PGtkWindow(TGtk4Widget(AForm.Handle).Widget)^.get_modal then
     begin
-      W := PGtkWindow(TGtk4Widget(AForm.Handle).Widget);
-      if FStayOnTopList.IndexOf(W) >= 0 then
-      begin
-        { GTK4 4.6 has no gtk_window_set_keep_above (added in later versions).
-          Do NOT call present() here — it both raises AND focuses the window,
-          causing focus bouncing between stay-on-top windows like Object
-          Inspector and Main Window. The windows are already visible. }
-      end;
+      { Do NOT call present() here — it both raises AND focuses the window,
+        causing focus bouncing between stay-on-top windows like Object
+        Inspector and Main Window. The windows are already visible; on X11
+        the above state is given back through the window manager. }
+      if (TGtk4Widget(AForm.Handle) is TGtk4Window)
+      and TGtk4Window(AForm.Handle).StayOnTop then
+        TGtk4Window(AForm.Handle).X11SetAbove(True);
     end;
   end;
 
   FreeAndNil(FStayOnTopList);
+end;
+
+function TGtk4WidgetSet.StayOnTopSuspended: Boolean;
+begin
+  Result := FStayOnTopSuspend > 0;
 end;
 
 function TGtk4WidgetSet.CreateStandardCursor(ACursor: SmallInt): HCURSOR;
@@ -827,6 +947,50 @@ begin
   // inherited SetDesigning(AComponent);
 end;
 
+function Gtk4TimerRoundCB({%H-}Data: gPointer): gBoolean; cdecl;
+begin
+  Gtk4TimerRoundMark := 0;
+  Inc(Gtk4TimerRound);
+  Gtk4ReleaseHeldTimers;
+  Result := False;
+end;
+
+{ True: the timer is due but has to let the rest run first; it is called again after that, or by GLib after its interval. }
+function Gtk4TimerWaits(Info: PGtkITimerInfo): Boolean;
+begin
+  Result := False;
+  if gtk4_g_main_depth = Gtk4TimerLoopDepth + 1 then
+  begin
+    if Gtk4TimerPass <> 0 then
+    begin
+      Result := Info^.Pass >= Gtk4TimerPass; { ">": fired in a pass inside this one }
+      if Result then
+        Gtk4TimerPassHeld := True
+      else
+        Info^.Pass := Gtk4TimerPass;
+    end;
+    Info^.Held := Result;
+  end else
+  begin
+    { a loop of its own (popup menu, dialog) has no passes: every timer once until an idle source, which comes
+      after painting and with the posted messages, has run - or the timers have been quiet for long enough }
+    if Info^.Round = Gtk4TimerRound then
+    begin
+      Result := GetTickCount64 - Gtk4TimerEnded < Gtk4TimerRestMs;
+      if Result then
+      begin
+        Info^.Held := True;
+        Exit;
+      end;
+      Inc(Gtk4TimerRound);
+    end;
+    Info^.Round := Gtk4TimerRound;
+    Info^.Held := False;
+    if Gtk4TimerRoundMark = 0 then
+      Gtk4TimerRoundMark := g_idle_add(@Gtk4TimerRoundCB, nil);
+  end;
+end;
+
 function gtk4TimerProc(Data: gPointer): gBoolean; cdecl;
 var
   TimerInfo: PGtkITimerinfo;
@@ -842,8 +1006,11 @@ begin
   begin
     if TimerInfo^.TimerFunc <> nil then
     begin
-      TimerInfo^.TimerFunc;
       Result := True; // timer will go on
+      if Gtk4TimerWaits(TimerInfo) then
+        Exit;
+      TimerInfo^.TimerFunc;
+      Gtk4TimerEnded := GetTickCount64;
     end else
     begin
       Result := False; // stop timer
@@ -883,6 +1050,10 @@ begin
     New(TimerInfo);
     FillByte(TimerInfo^,SizeOf(TGtkITimerinfo),0);
     TimerInfo^.TimerFunc := TimerFunc;
+    { made by a handler: not in the same pass or round }
+    TimerInfo^.Pass := Gtk4TimerPass;
+    if Gtk4TimerRoundMark <> 0 then
+      TimerInfo^.Round := Gtk4TimerRound;
     {$IFDEF VerboseTimer}
     DebugLn(['TGtk4WidgetSet.CreateTimer Interval=',dbgs(Interval)]);
     {$ENDIF}

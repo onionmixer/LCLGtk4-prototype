@@ -2902,14 +2902,15 @@ type
     GDK_SETTING_ACTION_DELETED = 2,
     TGdkSettingActionMaxValue = $7FFFFFFF
   );
+  { GTK4 values (gdkenums.h): COPY = 1 << 0, MOVE = 1 << 1, LINK = 1 << 2,
+    ASK = 1 << 3. The GTK3 names DEFAULT and PRIVATE do not exist any more;
+    with them in the list every action was shifted by one bit. }
   TGdkDragActionIdx = (
     TGdkDragActionIdxMinValue = 0,
-    GDK_ACTION_DEFAULT = 0,
-    GDK_ACTION_COPY = 1,
-    GDK_ACTION_MOVE = 2,
-    GDK_ACTION_LINK = 3,
-    GDK_ACTION_PRIVATE = 4,
-    GDK_ACTION_ASK = 5,
+    GDK_ACTION_COPY = 0,
+    GDK_ACTION_MOVE = 1,
+    GDK_ACTION_LINK = 2,
+    GDK_ACTION_ASK = 3,
     TGdkDragActionIdxMaxValue = 31
   );
   TGdkDragAction = Set of TGdkDragActionIdx;

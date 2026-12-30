@@ -1,0 +1,25 @@
+FOCUS enter A
+STATE A 0080 -> 40a0
+ROOT focus -> A
+STATE A 40a0 -> 40a2
+STATE A 40a2 -> 40a3
+EV win press btn=8 state=0000 pos=60,60
+EV A press btn=8 state=0000 pos=60,60
+STATE A 40a3 -> 40a2
+EV win release btn=8 state=0000 pos=60,60
+EV A release btn=8 state=0000 pos=60,60
+STATE A 40a2 -> 40a3
+EV win press btn=1 state=0000 pos=470,40
+EV A press btn=1 state=0000 pos=470,40
+STATE A 40a3 -> 40a1
+STATE A 40a1 -> 40a0
+EV win release btn=1 state=0100 pos=470,40
+EV A release btn=1 state=0100 pos=470,40
+EV win press btn=1 state=0000 pos=470,40
+EV C press btn=1 state=0000 pos=470,40
+FOCUS leave A
+STATE A 40a0 -> 0080
+ROOT focus -> C
+EV win release btn=1 state=0100 pos=470,40
+EV C release btn=1 state=0100 pos=470,40
+CLICKED button C

@@ -1,5 +1,8 @@
 # PLAN: GTK4 Font CharSet Support
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Implemented for canvas fonts: `TGtk4Font.Create` applies `lfCharSet` to the Pango context as a language.
+
 Date: 2026-07-08
 Branch: main
 Scope: LCL GTK4 only

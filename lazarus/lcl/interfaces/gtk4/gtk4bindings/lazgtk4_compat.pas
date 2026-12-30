@@ -305,6 +305,10 @@ function gdk4_event_get_position(event: PGdkEvent; out x: double; out y: double)
 function gdk4_button_event_get_button(event: PGdkEvent): guint; cdecl;
   external LazGtk4C_library name 'gdk_button_event_get_button';
 
+{ True: the surface got the keyboard focus, False: it lost it }
+function gdk4_focus_event_get_in(event: PGdkEvent): gboolean; cdecl;
+  external LazGtk4C_library name 'gdk_focus_event_get_in';
+
 function gdk4_event_get_modifier_state(event: PGdkEvent): TGdkModifierType; cdecl;
   external LazGtk4C_library name 'gdk_event_get_modifier_state';
 
@@ -323,6 +327,10 @@ procedure gtk4_widget_size_allocate(widget: PGtkWidget; allocation: PGtkAllocati
 function gtk4_widget_compute_bounds(widget: PGtkWidget; target: PGtkWidget;
   out_bounds: Pgraphene_rect_t): gboolean; cdecl;
   external LazGtk4C_library name 'gtk_widget_compute_bounds';
+
+{ The GtkRoot (toplevel) the widget is inside, or NULL }
+function gtk4_widget_get_root(widget: PGtkWidget): Pointer; cdecl;
+  external LazGtk4C_library name 'gtk_widget_get_root';
 
 { ---- GtkEditable (GTK4: replaces GtkEntry get_text/set_text) ---- }
 
@@ -445,6 +453,12 @@ function gtk4_widget_get_first_child(widget: PGtkWidget): PGtkWidget; cdecl;
 function gtk4_widget_get_next_sibling(widget: PGtkWidget): PGtkWidget; cdecl;
   external LazGtk4C_library name 'gtk_widget_get_next_sibling';
 
+function gtk4_widget_get_css_name(widget: PGtkWidget): Pgchar; cdecl;
+  external LazGtk4C_library name 'gtk_widget_get_css_name';
+
+function gtk4_widget_get_focus_child(widget: PGtkWidget): PGtkWidget; cdecl;
+  external LazGtk4C_library name 'gtk_widget_get_focus_child';
+
 { ---- Widget measurement (GTK4: replaces get_preferred_width/height) ---- }
 
 { GTK4: gtk_widget_get_preferred_width/height were removed.
@@ -530,6 +544,13 @@ function gdk4_device_get_surface_at_position(device: PGdkDevice;
   win_x: Pdouble; win_y: Pdouble): PGdkWindow; cdecl;
   external LazGdk4_library name 'gdk_device_get_surface_at_position';
 
+{ ---- keymap: all keyvals of a hardware keycode (every group and level) ---- }
+
+{ keys^/keyvals^ are arrays of n_entries^ items, released with g_free. }
+function gdk4_display_map_keycode(display: PGdkDisplay; keycode: guint;
+  keys: PPGdkKeymapKey; keyvals: PPguint; n_entries: Pgint): gboolean; cdecl;
+  external LazGdk4_library name 'gdk_display_map_keycode';
+
 { ---- GBytes (fix incorrect bindings - data param should be pointer, not guint8) ---- }
 
 function glib2_bytes_new(data: Pointer; size: gsize): PGBytes; cdecl;
@@ -579,6 +600,11 @@ function gdk4_clipboard_get_formats(clipboard: PGdkClipboard): PGdkContentFormat
 
 function gdk4_clipboard_is_local(clipboard: PGdkClipboard): gboolean; cdecl;
   external LazGdk4_library name 'gdk_clipboard_is_local';
+
+{ the provider this process gave the clipboard (transfer none), nil when the
+  content comes from another process }
+function gdk4_clipboard_get_content(clipboard: PGdkClipboard): PGdkContentProvider; cdecl;
+  external LazGdk4_library name 'gdk_clipboard_get_content';
 
 { Content provider creation }
 function gdk4_content_provider_new_for_bytes(mime_type: PgChar;
@@ -777,6 +803,19 @@ function gtk4_widget_paintable_new(widget: PGtkWidget): PGdkPaintable; cdecl;
   Note: lazgdk4.pas has the wrong GTK3 signature (display, name). }
 procedure gtk4_widget_set_cursor(widget: PGtkWidget; cursor: PGdkCursor); cdecl;
   external LazGtk4C_library name 'gtk_widget_set_cursor';
+{ (transfer none); nil when the widget has no cursor of its own }
+{ user data of a surface: memory that lives as long as the surface does }
+function cairo_surface_set_user_data(surface: Pcairo_surface_t; key: Pointer; user_data: Pointer; destroy: Pointer): cint; cdecl; external LIB_CAIRO;
+{ cairo mesh patterns (cairo 1.12): the triangle mode of GradientFill }
+function cairo_pattern_create_mesh: Pcairo_pattern_t; cdecl; external LIB_CAIRO;
+procedure cairo_mesh_pattern_begin_patch(pattern: Pcairo_pattern_t); cdecl; external LIB_CAIRO;
+procedure cairo_mesh_pattern_end_patch(pattern: Pcairo_pattern_t); cdecl; external LIB_CAIRO;
+procedure cairo_mesh_pattern_move_to(pattern: Pcairo_pattern_t; x, y: Double); cdecl; external LIB_CAIRO;
+procedure cairo_mesh_pattern_line_to(pattern: Pcairo_pattern_t; x, y: Double); cdecl; external LIB_CAIRO;
+procedure cairo_mesh_pattern_set_corner_color_rgb(pattern: Pcairo_pattern_t; corner_num: cuint; red, green, blue: Double); cdecl; external LIB_CAIRO;
+
+function gtk4_widget_get_cursor(widget: PGtkWidget): PGdkCursor; cdecl;
+  external LazGtk4C_library name 'gtk_widget_get_cursor';
 
 { GTK4: can_focus vs focusable — In GTK4, grab_focus checks the 'focusable'
   property (priv->focusable), NOT 'can-focus'. can_focus is a container-level
@@ -803,6 +842,14 @@ function gdk4_cursor_new_from_name(name: Pgchar; fallback: PGdkCursor): PGdkCurs
 { ---- Widget action activation (GTK4: replaces various action APIs) ---- }
 function gtk4_widget_activate_action(widget: PGtkWidget; name: Pgchar; format_string: Pgchar): gboolean; cdecl; varargs;
   external LazGtk4C_library name 'gtk_widget_activate_action';
+
+{ GtkEditable:enable-undo. Switching it off empties the undo history
+  (gtk_text_history_set_enabled). }
+procedure gtk4_editable_set_enable_undo(editable: PGtkEditable; enable_undo: gboolean); cdecl;
+  external LazGtk4C_library name 'gtk_editable_set_enable_undo';
+
+function gtk4_editable_get_enable_undo(editable: PGtkEditable): gboolean; cdecl;
+  external LazGtk4C_library name 'gtk_editable_get_enable_undo';
 
 { ---- GtkTextBuffer undo/redo (GTK4-only) ---- }
 
@@ -841,7 +888,8 @@ function gdk4_file_list_get_type: TGType; cdecl;
   external LazGdk4_library name 'gdk_file_list_get_type';
 
 { GTK4: Get the GSList of GFile objects from a GdkFileList.
-  The returned list is owned by the GdkFileList — do not free. }
+  (transfer container): free the list with g_slist_free, not the GFiles
+  (gdkcontentformats.c, gdk_file_list_get_files returns g_slist_copy). }
 function gdk4_file_list_get_files(file_list: Pointer): PGSList; cdecl;
   external LazGdk4_library name 'gdk_file_list_get_files';
 
@@ -1285,6 +1333,9 @@ function gtk4_bitset_contains(self: PGtkBitset; value: guint): gboolean; cdecl;
 
 procedure gtk4_bitset_unref(self: PGtkBitset); cdecl;
   external LazGtk4C_library name 'gtk_bitset_unref';
+
+function gtk4_bitset_copy(self: PGtkBitset): PGtkBitset; cdecl;
+  external LazGtk4C_library name 'gtk_bitset_copy';
 
 { ---- GtkSingleSelection ---- }
 
@@ -1839,6 +1890,11 @@ function gtk4_native_get_surface(self: PGtkWidget): PGdkWindow; cdecl;
   surface is a GdkToplevel (i.e., it backs a toplevel GtkWindow). }
 function gdk4_toplevel_get_state(toplevel: PGdkWindow): guint; cdecl;
   external LazGdk4_library name 'gdk_toplevel_get_state';
+
+{ Window icon as textures (GList of GdkTexture, not consumed). X11 writes
+  _NET_WM_ICON; an empty list removes it. }
+procedure gdk4_toplevel_set_icon_list(toplevel: PGdkWindow; surfaces: PGList); cdecl;
+  external LazGdk4_library name 'gdk_toplevel_set_icon_list';
 
 { ---- GtkScrollbar (GTK4: no longer inherits from GtkRange) ---- }
 

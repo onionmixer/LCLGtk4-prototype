@@ -1,6 +1,6 @@
 # PLAN: X11 Override-Redirect 팝업 창 구현 (GTK2 GTK_WINDOW_POPUP 대응)
 
-> ## ⚠️ ROLLBACK POINT: `fa64186` (branch: master)
+> ## ⚠️ ROLLBACK POINT: `fa64186` (지금 브랜치 이름은 `main`)
 >
 > "Session 74: screen-absolute coordinates, popup show() path, CSS max-size removal"
 >
@@ -19,7 +19,7 @@ GDK_BUTTON_PRESS→GDK4_BUTTON_PRESS/1314행)
   구조체 + PreparePopupShow/RaiseX11Popup 메서드), gtk4wsforms.pp(Gtk4FormIsPopup
   판별 + TGtk4WSCustomForm.ShowHide & TGtk4WSHintWindow.ShowHide 양쪽 적용)
 - **빌드**: lcl/gtk4, bigide/gtk4, lcl/gtk2(회귀) 모두 통과
-- **Phase 4 (닫힘 경로 보완)**: 미착수 — 계획대로 사용자 테스트 후 필요 시 진행
+- **Phase 4 (닫힘 경로 보완)**: 미착수(2026-12-30 에도 그대로) — 계획대로 사용자 테스트 후 필요 시 진행
   (IDE 내 다른 곳 클릭 시 팝업이 닫히지 않으면 그때 구현)
 - **1차 테스트 피드백 반영**: 완성 팝업은 정위치 표시 확인. 그러나 판별 기준의
   `(AForm is THintWindow)` 절이 일반 IDE 툴팁까지 override-redirect로 만들어

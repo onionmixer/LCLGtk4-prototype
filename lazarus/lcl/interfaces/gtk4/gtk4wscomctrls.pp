@@ -26,7 +26,7 @@ uses
   // RTL, FCL
   Types, Classes, Math, Sysutils,
   // LCL
-  LCLType, Controls, Graphics, StdCtrls, ComCtrls, Forms,
+  LCLType, LMessages, Controls, Graphics, StdCtrls, ComCtrls, Forms,
   ImgList, InterfaceBase,
   // LazUtils
   LazLoggerBase,
@@ -75,6 +75,7 @@ type
     class procedure SetTabCaption(const ATabControl: TCustomTabControl; const AChild: TCustomPage; const AText: string); override;
     class procedure SetTabPosition(const ATabControl: TCustomTabControl; const ATabPosition: TTabPosition); override;
     class procedure SetTabSize(const ATabControl: TCustomTabControl; const ATabWidth, ATabHeight: integer); override;
+    class procedure SetImageList(const ATabControl: TCustomTabControl; const {%H-}AImageList: TCustomImageListResolution); override;
     class procedure ShowTabs(const ATabControl: TCustomTabControl; AShowTabs: boolean); override;
     class procedure UpdateProperties(const ATabControl: TCustomTabControl); override;
   end;
@@ -175,6 +176,8 @@ type
     class procedure SetProperty(const ALV: TCustomListView; const AProp: TListViewProperty; const AIsSet: Boolean); override;
     class procedure SetProperties(const ALV: TCustomListView; const AProps: TListViewProperties); override;
     class procedure SetScrollBars(const ALV: TCustomListView; const AValue: TScrollStyle); override;
+    class function GetDefaultClientRect(const AWinControl: TWinControl;
+      const {%H-}aLeft, {%H-}aTop, aWidth, aHeight: integer; var aClientRect: TRect): boolean; override;
     class procedure SetSort(const ALV: TCustomListView; const {%H-}AType: TSortType; const {%H-}AColumn: Integer;
       const {%H-}ASortDirection: TSortDirection); override;
     class procedure SetIconArrangement(const ALV: TCustomListView; const {%H-}AValue: TIconArrangement); override;
@@ -601,10 +604,8 @@ begin
       // allow only column modifications when in report mode
       if not (TListView(ALV).ViewStyle in [vsList, vsReport]) then Exit;
       if TGtk4ListView(ALV.Handle).IsColumnView then
-      begin
-        { GtkColumnView 4.6 does not have headers_visible API.
-          For vsList mode, headers are already hidden by design. }
-      end
+        TGtk4ListView(ALV.Handle).SetHeaderVisible(
+          AIsSet and (TListView(ALV).ViewStyle = vsReport))
       else if TGtk4ListView(ALV.Handle).IsTreeView then
       begin
         PGtkTreeView(TGtk4ListView(ALV.Handle).GetContainerWidget)^.set_headers_visible(AIsSet and (TListView(ALV).ViewStyle = vsReport));
@@ -617,7 +618,10 @@ begin
     end;
     lvpWrapText:
     begin
-      { GtkIconView wraps text by default. Not implemented in GTK2 or Qt5 either. }
+      { vsIcon: the caption wraps or ends in an ellipsis; the bind of a cell
+        applies it (Gtk4GV_FactoryBind) }
+      if TGtk4ListView(ALV.Handle).IsGridView and (TListView(ALV).ViewStyle = vsIcon) then
+        TGtk4ListView(ALV.Handle).RebindAllRows;
     end;
   end;
 end;
@@ -772,6 +776,7 @@ var
   AGdkRect: TGdkRectangle;
   AIdx: gint;
   ItemWidget: PGtkWidget;
+  ABounds: graphene_rect_t;
 begin
   Result := Rect(0, 0, 0, 0);
   if not WSCheckHandleAllocated(ALV, 'ItemDisplayRect') then Exit;
@@ -782,6 +787,43 @@ begin
     { ColumnView/GridView: walk visible item widgets to find matching position.
       Only works for items currently visible (GTK4 recycles off-screen widgets). }
     if not AWidget.GetContainerWidget^.get_realized then Exit;
+    { drIcon/drLabel of the item itself: the image / the label of the first
+      column, as on the other widgetsets (the caption editor is placed on
+      drLabel). Without such a widget - row not bound, item without image -
+      the row rectangle below is the answer, as before. }
+    if (ACode in [drIcon, drLabel]) and (ASubItem <= 0) then
+    begin
+      { compute_bounds, not the allocation walk used for the row: the cell
+        has CSS padding, which allocations do not include }
+      ItemWidget := AWidget.ItemPartWidget(AIndex, ACode = drIcon);
+      if (ItemWidget <> nil)
+      and gtk4_widget_compute_bounds(ItemWidget, AWidget.GetContainerWidget, @ABounds)
+      and (ABounds.size.height >= 1) then
+      begin
+        Result.Left := Round(ABounds.origin.x);
+        Result.Top := Round(ABounds.origin.y);
+        Result.Right := Round(ABounds.origin.x + ABounds.size.width);
+        Result.Bottom := Round(ABounds.origin.y + ABounds.size.height);
+        { the label is only as wide as its text (nothing for an empty
+          caption); the label area runs to the end of the cell content -
+          the left end in a right-to-left layout, where check box and image
+          are on the right }
+        if (ACode = drLabel)
+        and gtk4_widget_compute_bounds(ItemWidget^.get_parent, AWidget.GetContainerWidget, @ABounds) then
+        begin
+          if ItemWidget^.get_direction = GTK_TEXT_DIR_RTL then
+          begin
+            if Round(ABounds.origin.x) < Result.Left then
+              Result.Left := Round(ABounds.origin.x);
+          end
+          else if Round(ABounds.origin.x + ABounds.size.width) > Result.Right then
+            Result.Right := Round(ABounds.origin.x + ABounds.size.width);
+        end;
+        if Result.Right > Result.Left then
+          Exit;
+      end;
+      Result := Rect(0, 0, 0, 0);
+    end;
     ItemWidget := Gtk4_FindItemWidget(AWidget.GetContainerWidget, AIndex);
     if ItemWidget = nil then Exit;
     ItemWidget := Gtk4_FindListItemWidget(ItemWidget, AWidget.GetContainerWidget);
@@ -868,6 +910,10 @@ begin
   if not WSCheckHandleAllocated(ALV, 'ItemGetChecked') then
     Exit;
   Result := TListItemHack(AItem).GetCheckedInternal;
+  { a user toggle of this row is being reported: the native value is the news
+    (see Gtk4CV_CheckToggled) }
+  if TGtk4ListView(ALV.Handle).CheckNotifyIndex = AIndex then
+    Result := TGtk4ListView(ALV.Handle).CheckNotifyValue;
 end;
 
 class function TGtk4WSCustomListView.ItemGetState(const ALV: TCustomListView;
@@ -893,10 +939,9 @@ class procedure TGtk4WSCustomListView.ItemSetChecked(
 begin
   if not WSCheckHandleAllocated(ALV, 'ItemSetChecked') then
     Exit;
-  { The checked state is stored in TListItem. We just need to trigger a
-    redraw so the cell data function / factory bind picks up the new value. }
-  if TGtk4ListView(ALV.Handle).IsTreeView then
-    PGtkWidget(TGtk4ListView(ALV.Handle).GetContainerWidget)^.queue_draw;
+  { The checked state is stored in TListItem; the bound row has to pick it up
+    (ColumnView/GridView: factory rebind, TreeView: redraw). }
+  TGtk4ListView(ALV.Handle).ItemSetChecked(AIndex);
 end;
 
 class procedure TGtk4WSCustomListView.ItemSetImage(const ALV: TCustomListView;
@@ -913,12 +958,32 @@ end;
 class procedure TGtk4WSCustomListView.ItemSetState(const ALV: TCustomListView;
   const AIndex: Integer; const AItem: TListItem; const AState: TListItemState;
   const AIsSet: Boolean);
+var
+  LV: TGtk4ListView;
+  DoNotify, WasSet, NowSet: Boolean;
 begin
   if not WSCheckHandleAllocated(ALV, 'ItemSetState') then
     Exit;
-  TGtk4ListView(ALV.Handle).BeginUpdate;
-  TGtk4ListView(ALV.Handle).ItemSetState(AIndex, AItem, AState, AIsSet);
-  TGtk4ListView(ALV.Handle).EndUpdate;
+  LV := TGtk4ListView(ALV.Handle);
+  { Report a selection change made by code like qt5/gtk2 do - but not inside
+    a batch (bulk fills, moves) and only when the native state really changes. }
+  DoNotify := (AState = lisSelected) and (LV.IsColumnView or LV.IsGridView) and
+    (not LV.InUpdate) and (LV.SelectionModel <> nil) and (AIndex >= 0);
+  WasSet := False;
+  if DoNotify then
+    WasSet := gtk4_selection_model_is_selected(PGtkSelectionModel(LV.SelectionModel), guint(AIndex));
+  LV.BeginUpdate;
+  try
+    LV.ItemSetState(AIndex, AItem, AState, AIsSet);
+  finally
+    LV.EndUpdate;
+  end;
+  if DoNotify and LV.IsWidgetOk then
+  begin
+    NowSet := gtk4_selection_model_is_selected(PGtkSelectionModel(LV.SelectionModel), guint(AIndex));
+    if NowSet <> WasSet then
+      LV.NotifyItemSelection(AIndex, NowSet);
+  end;
 end;
 
 class procedure TGtk4WSCustomListView.ItemSetStateImage(
@@ -1512,6 +1577,18 @@ begin
     SetPropertyInternal(ALV, Prop, Prop in AProps);
 end;
 
+class function TGtk4WSCustomListView.GetDefaultClientRect(const AWinControl: TWinControl;
+  const aLeft, aTop, aWidth, aHeight: integer; var aClientRect: TRect): boolean;
+var
+  R: TRect;
+begin
+  Result := AWinControl.HandleAllocated
+    and (TObject(AWinControl.Handle) is TGtk4ScrollableWin)
+    and Gtk4FixedBarsClientRect(TGtk4ScrollableWin(AWinControl.Handle), aWidth, aHeight, R);
+  if Result then
+    aClientRect := R;
+end;
+
 class procedure TGtk4WSCustomListView.SetScrollBars(const ALV: TCustomListView;
   const AValue: TScrollStyle);
 var
@@ -1521,6 +1598,7 @@ begin
     Exit;
   SS := Gtk4TranslateScrollStyle(AValue);
   TGtk4ListView(ALV.Handle).GetScrolledWindow^.set_policy(SS.Horizontal, SS.Vertical);
+  Gtk4ScrollStyleChanged(TGtk4ListView(ALV.Handle)); { nothing after this }
 end;
 
 class procedure TGtk4WSCustomListView.SetSort(const ALV: TCustomListView;
@@ -1667,6 +1745,12 @@ var
   AStatusBar: TGtk4StatusBar;
 begin
   AStatusBar := TGtk4StatusBar.Create(AWinControl, AParams);
+  { The panels that exist already: the LCL updates the handle only for changes
+    made while it exists (TStatusBar.UpdateHandleObject leaves when there is no
+    handle, and CreateWnd repeats only updates that were postponed), so panels
+    set up before the handle would never be shown. qt5 and gtk2 build them in
+    CreateHandle as well. }
+  AStatusBar.RecreatePanels;
   Result := TLCLHandle(AStatusBar);
 end;
 
@@ -1708,6 +1792,13 @@ class procedure TGtk4WSStatusBar.GetPreferredSize(
 begin
   if not WSCheckHandleAllocated(AWinControl, 'GetPreferredSize') then Exit;
   TGtk4Widget(AWinControl.Handle).preferredSize(PreferredWidth, PreferredHeight, WithThemeSpace);
+  { The bar has always been measured while it was still empty (the panels
+    were created by the first later change), which let the LCL fall back to
+    its own 25 (TStatusBar.CalculatePreferredSize). Now that CreateHandle
+    builds the panels the measure would be the bare text height (16 with the
+    default font): keep the height the bars have had. }
+  if PreferredHeight < 25 then
+    PreferredHeight := 0;
 end;
 
 class procedure TGtk4WSStatusBar.SetSizeGrip(const AStatusBar: TStatusBar;
@@ -1731,24 +1822,12 @@ end;
 class function TGtk4WSCustomTabControl.GetDefaultClientRect(
   const AWinControl: TWinControl; const aLeft, aTop, aWidth, aHeight: integer;
   var aClientRect: TRect): boolean;
-var
-  NB: TGtk4NoteBook;
-  TabBarChild: PGtkWidget;
-  TabBarH: gint;
 begin
   Result := True;
   if AWinControl.HandleAllocated and not (AWinControl is TTabControl) then
   begin
-    { Measure actual tab bar height from the notebook's first child (GtkBox).
-      This properly accounts for theme-specific tab sizes and padding. }
-    NB := TGtk4NoteBook(AWinControl.Handle);
-    TabBarH := 0;
-    TabBarChild := gtk4_widget_get_first_child(NB.GetContainerWidget);
-    if (TabBarChild <> nil) and TabBarChild^.get_mapped then
-      TabBarH := TabBarChild^.get_allocated_height;
-    if TabBarH <= 0 then
-      TabBarH := 37; { reasonable default }
-    aClientRect := Rect(0, 0, Max(0, aWidth), Max(0, aHeight - TabBarH));
+    { the size minus the tab bar, wherever and however large it is }
+    aClientRect := TGtk4NoteBook(AWinControl.Handle).ClientRectFor(aWidth, aHeight);
   end else
   begin
     { Handle not allocated — estimate with a default tab bar height }
@@ -1772,6 +1851,11 @@ end;
 class procedure TGtk4WSCustomTabControl.AddPage(
   const ATabControl: TCustomTabControl; const AChild: TCustomPage;
   const AIndex: integer);
+var
+  ANoteBook: TGtk4Notebook;
+  WasEmpty: Boolean;
+  Mess: TLMNotify;
+  NMHdr: tagNMHDR;
 begin
   if not WSCheckHandleAllocated(ATabControl, 'AddPage') then
     Exit;
@@ -1784,7 +1868,32 @@ begin
   if ATabControl is TTabControl then
     exit;
 
-  TGtk4Notebook(ATabControl.Handle).InsertPage(AChild, AIndex);
+  { GTK switches to the first page that is inserted and tells so; the LCL
+    did not ask for a page change (qt5 inserts inside an update bracket) }
+  ANoteBook := TGtk4Notebook(ATabControl.Handle);
+  WasEmpty := ANoteBook.getPagesCount = 0;
+  ANoteBook.BeginUpdate;
+  try
+    ANoteBook.InsertPage(AChild, AIndex);
+  finally
+    ANoteBook.EndUpdate;
+  end;
+  { The first page of an empty notebook becomes its current page. When that
+    is not the page the LCL has as PageIndex (pages before it have no tab),
+    tell the LCL, as gtk2 does - otherwise the visible page and PageIndex
+    disagree. }
+  if WasEmpty and (AChild.PageIndex >= 0)
+  and (ATabControl.PageIndex <> AChild.PageIndex) then
+  begin
+    FillChar(Mess{%H-}, SizeOf(Mess), 0);
+    Mess.Msg := LM_NOTIFY;
+    FillChar(NMHdr{%H-}, SizeOf(NMHdr), 0);
+    NMHdr.code := TCN_SELCHANGE;
+    NMHdr.hwndFrom := HWND(ANoteBook);
+    NMHdr.idFrom := AChild.PageIndex;
+    Mess.NMHdr := @NMHdr;
+    ANoteBook.DeliverMessage(Mess);
+  end;
 end;
 
 class procedure TGtk4WSCustomTabControl.MovePage(
@@ -1795,97 +1904,30 @@ begin
     Exit;
   if (ATabControl is TTabControl) then
     exit;
-  TGtk4Notebook(ATabControl.Handle).MovePage(AChild, NewIndex);
+  TGtk4Notebook(ATabControl.Handle).BeginUpdate;
+  try
+    TGtk4Notebook(ATabControl.Handle).MovePage(AChild, NewIndex);
+  finally
+    TGtk4Notebook(ATabControl.Handle).EndUpdate;
+  end;
 end;
 
 class procedure TGtk4WSCustomTabControl.RemovePage(
   const ATabControl: TCustomTabControl; const AIndex: integer);
-var
-  ANotebook: TGtk4Notebook;
-  AContainer: PGtkWidget;
-  APage: TCustomPage;
-  APageWidget: PGtkWidget;
-  procedure TraceSkip(const {%H-}AReason: String);
-  begin
-    {$IFDEF GTK4DEBUGCORE}
-    DebugLn(Format('[GTK4-TRACE][WS.RemovePage] SKIP reason=%s tab=%s index=%d pageCount=%d',
-      [AReason, dbgsName(ATabControl), AIndex, ATabControl.PageCount]));
-    {$ENDIF}
-  end;
 begin
-  APage := nil;
-  if not WSCheckHandleAllocated(ATabControl, 'RemovePage') then
-  begin
-    TraceSkip('no-handle');
-    Exit;
-  end;
-  if csDestroying in ATabControl.ComponentState then
-  begin
-    TraceSkip('tab-destroying');
-    Exit;
-  end;
-  if csDestroyingHandle in ATabControl.ControlState then
-  begin
-    TraceSkip('tab-destroying-handle');
-    Exit;
-  end;
-  if Assigned(Application) and Application.Terminated then
-  begin
-    TraceSkip('app-terminated');
-    Exit;
-  end;
-  if (ATabControl.Owner <> nil) and (csDestroying in ATabControl.Owner.ComponentState) then
-  begin
-    TraceSkip('owner-destroying');
-    Exit;
-  end;
-  if (ATabControl is TTabControl) then
-    exit;
-  if (AIndex >= 0) and (AIndex < ATabControl.PageCount) then
-  begin
-    APage := ATabControl.Page[AIndex];
-    if (APage <> nil) and (csDestroying in APage.ComponentState) then
-    begin
-      TraceSkip('page-destroying');
-      Exit;
-    end;
-    if (APage <> nil) and (csDestroyingHandle in APage.ControlState) then
-    begin
-      TraceSkip('page-destroying-handle');
-      Exit;
-    end;
-    if (APage <> nil) and APage.HandleAllocated then
-      APageWidget := TGtk4Widget(APage.Handle).Widget
-    else
-      APageWidget := nil;
-  end
-  else
-  begin
-    APageWidget := nil;
-  end;
-  ANotebook := TGtk4Notebook(ATabControl.Handle);
-  if ANotebook.IsDestroyingNotebook then
-  begin
-    TraceSkip('notebook-destroying-flag');
-    Exit;
-  end;
-  AContainer := ANotebook.GetContainerWidget;
-  if (AContainer <> nil) and AContainer^.in_destruction then
-  begin
-    TraceSkip('container-in-destruction');
-    Exit;
-  end;
-  {$IFDEF GTK4DEBUGCORE}
-  DebugLn(Format('[GTK4-TRACE][WS.RemovePage] CALL tab=%s index=%d page=%s pageWidget=%p nbWidget=%p container=%p',
-    [dbgsName(ATabControl), AIndex, dbgsName(APage), Pointer(APageWidget),
-    Pointer(ANotebook.Widget), Pointer(AContainer)]));
-  {$ENDIF}
-  ANotebook.RemovePage(AIndex, APageWidget);
+  { Nothing to do here, as on gtk2 (which has no RemovePage at all): the LCL
+    destroys the page handle right after this call, and that takes the page
+    out of the notebook (TGtk4Page.RemoveFromNotebook) - one owner for the
+    removal. AIndex is the visible index of the page, not an index into
+    ATabControl.Page[]. }
 end;
 
 class function TGtk4WSCustomTabControl.GetCapabilities: TCTabControlCapabilities;
 begin
-  Result := [nbcShowCloseButtons, nbcMultiLine, nbcPageListPopup, nbcShowAddTabButton];
+  { nbcShowCloseButtons is not reported: nboShowCloseButtons is not
+    implemented here (no close button is created on the tabs), and the
+    capability is what callers use to decide whether to offer the option. }
+  Result := [nbcMultiLine, nbcPageListPopup, nbcShowAddTabButton, nbcTabsSizeable];
 end;
 
 class function TGtk4WSCustomTabControl.GetNotebookMinTabHeight(
@@ -2042,14 +2084,42 @@ end;
 
 class procedure TGtk4WSCustomTabControl.SetPageIndex(
   const ATabControl: TCustomTabControl; const AIndex: integer);
+var
+  APage: TCustomPage;
+  ANoteBook: TGtk4Notebook;
+  ANative: gint;
+  ANBWidget: PGtkWidget;
 begin
   if (ATabControl is TTabControl) then
     exit;
   if not WSCheckHandleAllocated(ATabControl, 'SetPageIndex') then
     Exit;
-  TGtk4Notebook(ATabControl.Handle).BeginUpdate;
-  TGtk4Notebook(ATabControl.Handle).SetPageIndex(AIndex);
-  TGtk4Notebook(ATabControl.Handle).EndUpdate;
+  { AIndex counts every page; the notebook holds only the pages with a tab
+    (TabVisible). Select by page widget, as qt5 does - a raw index selected
+    the wrong page behind a hidden one, and -1 means "last page" to GTK. }
+  if (AIndex < 0) or (AIndex >= ATabControl.PageCount) then
+    Exit;
+  APage := ATabControl.Page[AIndex];
+  if (APage = nil) or not APage.HandleAllocated then
+    Exit;
+  ANoteBook := TGtk4Notebook(ATabControl.Handle);
+  if not ANoteBook.IsWidgetOK
+  or not TGtk4Widget(APage.Handle).IsValidHandle then
+    Exit;
+  ANative := PGtkNotebook(ANoteBook.GetContainerWidget)^.page_num(
+    TGtk4Widget(APage.Handle).Widget);
+  if ANative < 0 then
+    Exit;
+  ANBWidget := ANoteBook.Widget;
+  ANoteBook.BeginUpdate;
+  try
+    ANoteBook.SetPageIndex(ANative);
+  finally
+    { N-295: OnExit and OnEnter run in there; a handler that made the handle
+      anew (RecreateWnd) has freed this object }
+    if Gtk4IsLiveWidgetPointer(ANoteBook) and (ANoteBook.Widget = ANBWidget) then
+      ANoteBook.EndUpdate;
+  end;
 end;
 
 class procedure TGtk4WSCustomTabControl.SetTabCaption(
@@ -2071,30 +2141,55 @@ begin
   if not WSCheckHandleAllocated(ATabControl, 'SetTabPosition') then
     Exit;
   TGtk4NoteBook(ATabControl.Handle).SetTabPosition(ATabPosition);
+  { the padding of a tab, which ApplyTabSize takes off, may depend on the side }
+  if (ATabControl.TabWidth > 0) or (ATabControl.TabHeight > 0) then
+    SetTabSize(ATabControl, ATabControl.TabWidth, ATabControl.TabHeight);
+  { the tab bar takes its room on another side now }
+  TGtk4NoteBook(ATabControl.Handle).TabBarSizeChanged;
 end;
 
 class procedure TGtk4WSCustomTabControl.SetTabSize(
   const ATabControl: TCustomTabControl; const ATabWidth, ATabHeight: integer);
 var
-  CSSProvider: PGtkCssProvider;
-  CSSStr: string;
-  NB: PGtkWidget;
+  i: Integer;
 begin
   if not WSCheckHandleAllocated(ATabControl, 'SetTabSize') then Exit;
   if ATabControl is TTabControl then Exit;
-  NB := TGtk4Widget(ATabControl.Handle).GetContainerWidget;
-  if NB = nil then Exit;
-  CSSProvider := gtk_css_provider_new;
-  CSSStr := 'notebook tab {';
-  if ATabWidth > 0 then
-    CSSStr := CSSStr + ' min-width: ' + IntToStr(ATabWidth) + 'px;';
-  if ATabHeight > 0 then
-    CSSStr := CSSStr + ' min-height: ' + IntToStr(ATabHeight) + 'px;';
-  CSSStr := CSSStr + ' }';
-  gtk_css_provider_load_from_data(CSSProvider, PgChar(CSSStr), -1, nil);
-  NB^.get_style_context^.add_provider(
-    PGtkStyleProvider(CSSProvider), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
-  g_object_unref(CSSProvider);
+  { every tab asks for the size itself (TGtk4Page.ApplyTabSize reads TabWidth
+    and TabHeight); a page inserted later does so when it is inserted. A CSS
+    provider on the notebook, as was here, styles the notebook node only and
+    never reached its tabs. }
+  for i := 0 to ATabControl.PageCount - 1 do
+    if ATabControl.Page[i].HandleAllocated then
+      TGtk4Page(ATabControl.Page[i].Handle).ApplyTabSize;
+  TGtk4NoteBook(ATabControl.Handle).TabBarSizeChanged;
+end;
+
+{ The image list, or the size asked from it (ImagesWidth), has changed: every
+  tab takes its image again (TGtk4Page.UpdateTabImage reads both). }
+class procedure TGtk4WSCustomTabControl.SetImageList(
+  const ATabControl: TCustomTabControl; const AImageList: TCustomImageListResolution);
+var
+  i: Integer;
+begin
+  if not WSCheckHandleAllocated(ATabControl, 'SetImageList') then Exit;
+  if ATabControl is TTabControl then Exit;
+  { nil while the control still has a list: a resolution of the list is being
+    destroyed (TCustomTabControl.DoImageListDestroyResolutionHandle). The
+    list must not be asked for a bitmap now; the LCL sends it again. The tabs
+    keep their own copies of the images until then. }
+  if (AImageList = nil) and (ATabControl.Images <> nil) then Exit;
+  { UpdateTabImage runs OnGetImageIndex: count the pages each time }
+  i := 0;
+  while i < ATabControl.PageCount do
+  begin
+    if ATabControl.Page[i].HandleAllocated then
+      TGtk4Page(ATabControl.Page[i].Handle).UpdateTabImage;
+    Inc(i);
+  end;
+  { an event handler may have recreated the control }
+  if ATabControl.HandleAllocated then
+    TGtk4NoteBook(ATabControl.Handle).TabBarSizeChanged;
 end;
 
 class procedure TGtk4WSCustomTabControl.ShowTabs(
@@ -2105,6 +2200,8 @@ begin
   if not WSCheckHandleAllocated(ATabControl, 'ShowTabs') then
     Exit;
   TGtk4NoteBook(ATabControl.Handle).SetShowTabs(AShowTabs);
+  { the pages get, or give back, the room of the tab bar }
+  TGtk4NoteBook(ATabControl.Handle).TabBarSizeChanged;
 end;
 
 class procedure TGtk4WSCustomTabControl.UpdateProperties(
@@ -2135,6 +2232,10 @@ class procedure TGtk4WSCustomPage.UpdateProperties(
 begin
   if not WSCheckHandleAllocated(ACustomPage, 'UpdateProperties') then Exit;
   TGtk4Page(ACustomPage.Handle).UpdateTabImage;
+  { an image may make the tab bar higher }
+  if (ACustomPage.Parent <> nil) and ACustomPage.Parent.HandleAllocated and
+     (TObject(ACustomPage.Parent.Handle) is TGtk4NoteBook) then
+    TGtk4NoteBook(ACustomPage.Parent.Handle).TabBarSizeChanged;
 end;
 
 class procedure TGtk4WSCustomPage.SetBounds(const AWinControl: TWinControl;
@@ -2195,7 +2296,11 @@ end;
 
 class procedure TGtk4WSCustomPage.ShowHide(const AWinControl: TWinControl);
 begin
+  { the notebook shows and hides its pages itself (inherited is the empty
+    method of TWSWinControl) }
   inherited ShowHide(AWinControl);
+  if AWinControl.HandleAllocated and AWinControl.HandleObjectShouldBeVisible then
+    Gtk4HideInvisibleChildren(AWinControl);
 end;
 
 class function TGtk4WSCustomPage.GetDefaultClientRect(

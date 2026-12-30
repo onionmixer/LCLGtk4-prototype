@@ -1,0 +1,41 @@
+FOCUS enter A
+STATE A 0080 -> 40a0
+ROOT focus -> A
+STATE E 0080 -> 0082
+--- click1 on entry E (focus)
+STATE E 0082 -> 0083
+EV win press btn=1 state=0000 pos=60,165
+EV E press btn=1 state=0000 pos=60,165
+FOCUS leave A
+STATE A 40a0 -> 0080
+FOCUS enter E
+STATE E 0083 -> 4083
+ROOT focus -> GtkText
+STATE E 4083 -> 4082
+EV win release btn=1 state=0100 pos=60,165
+EV E release btn=1 state=0100 pos=60,165
+--- click8 on E
+STATE E 4082 -> 4083
+EV win press btn=8 state=0000 pos=60,165
+EV E press btn=8 state=0000 pos=60,165
+STATE E 4083 -> 4082
+EV win release btn=8 state=0000 pos=60,165
+EV E release btn=8 state=0000 pos=60,165
+
+(grab:2678575): Gtk-CRITICAL **: 01:49:43.589: gtk_widget_set_child_visible: assertion '!GTK_IS_ROOT (widget)' failed
+
+(grab:2678575): Gtk-CRITICAL **: 01:49:43.589: gtk_widget_set_child_visible: assertion '!GTK_IS_ROOT (widget)' failed
+FIX child-visible toggled on win
+STATE E 4082 -> 4080
+FIX child-visible toggled on E
+FOCUS leave E
+STATE E 4080 -> 0080
+ROOT focus -> (null)
+ROOT focus -> C
+--- type c
+--- click1 on button C
+EV win press btn=1 state=0000 pos=470,40
+EV C press btn=1 state=0000 pos=470,40
+EV win release btn=1 state=0100 pos=470,40
+EV C release btn=1 state=0100 pos=470,40
+CLICKED button C

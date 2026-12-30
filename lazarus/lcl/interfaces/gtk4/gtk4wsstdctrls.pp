@@ -67,6 +67,7 @@ type
     class procedure GetPreferredSize(const AWinControl: TWinControl;
                         var PreferredWidth, PreferredHeight: integer;
                         WithThemeSpace: Boolean); override;
+    class function GetText(const AWinControl: TWinControl; var AText: String): Boolean; override;
   end;
 
   { TGtk4WSGroupBox }
@@ -182,6 +183,7 @@ type
     class procedure Cut(const ACustomEdit: TCustomEdit); override;
     class procedure Copy(const ACustomEdit: TCustomEdit); override;
     class procedure Paste(const ACustomEdit: TCustomEdit); override;
+    class procedure SetSelText(const ACustomEdit: TCustomEdit; const NewSelText: string); override;
     class procedure SetBorderStyle(const AWinControl: TWinControl; const ABorderStyle: TBorderStyle); override;
 
     class procedure Undo(const ACustomEdit: TCustomEdit); override;
@@ -199,7 +201,10 @@ type
                         WithThemeSpace: Boolean); override;
 
     class function GetStrings(const ACustomMemo: TCustomMemo): TStrings; override;
+    class procedure SetBorderStyle(const AWinControl: TWinControl; const ABorderStyle: TBorderStyle); override;
     class procedure SetScrollbars(const ACustomMemo: TCustomMemo; const NewScrollbars: TScrollStyle); override;
+    class function GetDefaultClientRect(const AWinControl: TWinControl;
+      const {%H-}aLeft, {%H-}aTop, aWidth, aHeight: integer; var aClientRect: TRect): boolean; override;
     class procedure SetWantTabs(const ACustomMemo: TCustomMemo; const NewWantTabs: boolean); override;
     class procedure SetWantReturns(const ACustomMemo: TCustomMemo; const NewWantReturns: boolean); override;
     class procedure SetWordWrap(const ACustomMemo: TCustomMemo; const NewWordWrap: boolean); override;
@@ -247,6 +252,7 @@ type
                         WithThemeSpace: Boolean); override;
     class procedure SetAlignment(const ACustomStaticText: TCustomStaticText; const NewAlignment: TAlignment); override;
     class procedure SetStaticBorderStyle(const ACustomStaticText: TCustomStaticText; const NewBorderStyle: TStaticBorderStyle); override;
+    class function GetText(const AWinControl: TWinControl; var AText: String): Boolean; override;
   end;
   TGtk4WSCustomStaticTextClass = class of TGtk4WSCustomStaticText;
 
@@ -420,6 +426,16 @@ end;
 
 { TGtk4WSCustomGroupBox }
 
+{ The caption cannot be edited by the user, and the LCL keeps what was
+  assigned (TWinControl.RealSetText). Reading it back from the mnemonic label
+  cannot give every caption back: '&_N' and '_&N' are the same GTK label, and
+  a trailing '&' comes back doubled. gtk2 does not read it back either. }
+class function TGtk4WSCustomGroupBox.GetText(const AWinControl: TWinControl;
+  var AText: String): Boolean;
+begin
+  Result := False;
+end;
+
 class function TGtk4WSCustomGroupBox.CreateHandle(
   const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
 var
@@ -491,6 +507,9 @@ begin
   Result := cbUnchecked;
   if not WSCheckHandleAllocated(ACustomCheckBox, 'RetrieveState') then
     Exit;
+  { see Gtk4ToggleFlushWidget }
+  if Gtk4ToggleFlushWidget = TGtk4Widget(ACustomCheckBox.Handle) then
+    Exit(Gtk4ToggleFlushOld);
   { TGtk4ToggleButton uses GtkToggleButton, not GtkCheckButton.
     GtkToggleButton has no inconsistent/grayed state. }
   if gtk_toggle_button_get_active(PGtkToggleButton(
@@ -505,8 +524,16 @@ begin
     Exit;
   { TGtk4ToggleButton uses GtkToggleButton, not GtkCheckButton.
     Map cbGrayed to checked (GtkToggleButton has no tri-state). }
-  gtk_toggle_button_set_active(PGtkToggleButton(
-    TGtk4Widget(ACustomCheckBox.Handle).Widget), NewState <> cbUnchecked);
+  if Gtk4ToggleFlushWidget = TGtk4Widget(ACustomCheckBox.Handle) then
+    Gtk4ToggleFlushWidget := nil;
+  { see TGtk4WSCustomCheckBox.SetState: the LCL notifies this change itself }
+  TGtk4Widget(ACustomCheckBox.Handle).BeginUpdate;
+  try
+    gtk_toggle_button_set_active(PGtkToggleButton(
+      TGtk4Widget(ACustomCheckBox.Handle).Widget), NewState <> cbUnchecked);
+  finally
+    TGtk4Widget(ACustomCheckBox.Handle).EndUpdate;
+  end;
 end;
 
 { TGtk4WSCheckBox }
@@ -582,6 +609,9 @@ begin
   Result := -1;
   if not WSCheckHandleAllocated(ACustomListBox, 'GetIndexAtXY') then Exit;
   AWidget := TGtk4ListBox(ACustomListBox.Handle);
+  { rows of different heights: ask the rows themselves }
+  if AWidget.ListBoxStyle = lbOwnerDrawVariable then
+    Exit(AWidget.OwnerDrawRowAt(X, Y));
   Adj := PGtkScrolledWindow(AWidget.Widget)^.get_vadjustment;
   NItems := g_list_model_get_n_items(PGListModel(AWidget.ListModel));
   if AWidget.IsGridView then
@@ -591,7 +621,9 @@ begin
     if (Adj = nil) or (NItems = 0) or (Cols <= 0) then Exit;
     NRows := (NItems + guint(Cols) - 1) div guint(Cols);
     if NRows = 0 then Exit;
-    RowH := Adj^.get_upper / NRows;
+    RowH := AWidget.MeasuredRowHeight;
+    if RowH <= 0 then
+      RowH := Adj^.get_upper / NRows;
     ColW := AWidget.GetContainerWidget^.get_allocated_width / Cols;
     if (RowH <= 0) or (ColW <= 0) then Exit;
     ARow := Trunc((Y + Adj^.get_value) / RowH);
@@ -606,7 +638,9 @@ begin
   begin
     { Approximate: Y + scroll offset / row height }
     if (Adj = nil) or (NItems = 0) then Exit;
-    RowH := Adj^.get_upper / NItems;
+    RowH := AWidget.MeasuredRowHeight;
+    if RowH <= 0 then
+      RowH := Adj^.get_upper / NItems;
     if RowH <= 0 then Exit;
     Result := Trunc((Y + Adj^.get_value) / RowH);
     if (Result < 0) or (guint(Result) >= NItems) then
@@ -636,6 +670,11 @@ begin
   Result := False;
   if not WSCheckHandleAllocated(ACustomListBox, 'GetItemRect') then Exit;
   AWidget := TGtk4ListBox(ACustomListBox.Handle);
+  { rows of different heights: the row itself when it exists (the visible
+    part of the list); otherwise the uniform estimate below }
+  if (AWidget.ListBoxStyle = lbOwnerDrawVariable)
+  and AWidget.OwnerDrawRowRect(Index, ARect) then
+    Exit(True);
   Adj := PGtkScrolledWindow(AWidget.Widget)^.get_vadjustment;
   NItems := g_list_model_get_n_items(PGListModel(AWidget.ListModel));
   if AWidget.IsGridView then
@@ -644,7 +683,9 @@ begin
     if (Adj = nil) or (NItems = 0) or (Cols <= 0) then Exit;
     NRows := (NItems + guint(Cols) - 1) div guint(Cols);
     if NRows = 0 then Exit;
-    RowH := Adj^.get_upper / NRows;
+    RowH := AWidget.MeasuredRowHeight;
+    if RowH <= 0 then
+      RowH := Adj^.get_upper / NRows;
     ColW := AWidget.GetContainerWidget^.get_allocated_width / Cols;
     ARow := Index div Cols;
     ACol := Index mod Cols;
@@ -657,7 +698,9 @@ begin
   else if AWidget.IsListView then
   begin
     if (Adj = nil) or (NItems = 0) then Exit;
-    RowH := Adj^.get_upper / NItems;
+    RowH := AWidget.MeasuredRowHeight;
+    if RowH <= 0 then
+      RowH := Adj^.get_upper / NItems;
     W := AWidget.GetContainerWidget^.get_allocated_width;
     ARect.Left := 0;
     ARect.Top := Round(Index * RowH - Adj^.get_value);
@@ -737,14 +780,18 @@ begin
     if (Adj = nil) or (NItems = 0) or (Cols <= 0) then Exit;
     NRows := (NItems + guint(Cols) - 1) div guint(Cols);
     if NRows = 0 then Exit;
-    RowH := Adj^.get_upper / NRows;
+    RowH := AWidget.MeasuredRowHeight;
+    if RowH <= 0 then
+      RowH := Adj^.get_upper / NRows;
     if RowH > 0 then
       Result := Trunc(Adj^.get_value / RowH) * Cols;  { first item of the top row }
   end
   else if AWidget.IsListView then
   begin
     if (Adj = nil) or (NItems = 0) then Exit;
-    RowH := Adj^.get_upper / NItems;
+    RowH := AWidget.MeasuredRowHeight;
+    if RowH <= 0 then
+      RowH := Adj^.get_upper / NItems;
     if RowH > 0 then
       Result := Trunc(Adj^.get_value / RowH);
   end;
@@ -926,6 +973,10 @@ end;
 
 class function TGtk4WSCustomComboBox.GetItemIndex(const ACustomComboBox: TCustomComboBox
   ): integer;
+var
+  ACombo: TGtk4ComboBox;
+  AText: String;
+  SL: TStrings;
 begin
   Result := -1;
   if not WSCheckHandleAllocated(ACustomComboBox, 'GetItemIndex') then
@@ -933,7 +984,23 @@ begin
   if TGtk4Widget(ACustomComboBox.Handle) is TGtk4DropDown then
     Result := TGtk4DropDown(ACustomComboBox.Handle).ItemIndex
   else
-    Result := TGtk4ComboBox(ACustomComboBox.Handle).ItemIndex;
+  begin
+    ACombo := TGtk4ComboBox(ACustomComboBox.Handle);
+    Result := ACombo.ItemIndex;
+    { An editable combo keeps the last committed row while the user types.
+      Once the edit holds a text that is not in the list there is no current
+      item (qt5: findText = -1, gtk2: active = -1) - with the list open too
+      (N-290: the rows gone over there are a preview and leave the text as
+      it is; a pick writes the text before it is reported). }
+    if (Result >= 0) and (ACombo.Entry <> nil) then
+    begin
+      AText := ACombo.Text;
+      SL := GetItems(ACustomComboBox);
+      if (SL <> nil) and (Result < SL.Count) and (SL[Result] <> AText) and
+         (SL.IndexOf(AText) < 0) then
+        Result := -1;
+    end;
+  end;
 end;
 
 class function TGtk4WSCustomComboBox.GetMaxLength(const ACustomComboBox: TCustomComboBox
@@ -1038,10 +1105,29 @@ end;
 
 class procedure TGtk4WSCustomComboBox.SetStyle(const ACustomComboBox: TCustomComboBox;
   NewStyle: TComboBoxStyle);
+var
+  AWidget: TGtk4Widget;
 begin
-  { Changing between editable (csDropDown) and non-editable (csDropDownList)
-    requires widget recreation in GTK4. The LCL handles this by calling
-    RecreateWnd when Style changes, so no action needed here. }
+  { An editable combo (GtkEntry + popover, TGtk4ComboBox) and a drop-down list
+    (GtkDropDown, TGtk4DropDown) are different widgets, chosen in CreateHandle,
+    and a drop-down list gets its owner-draw factory there too.
+    TCustomComboBox.SetStyle only calls the widgetset, so recreate the handle
+    when the new style needs the other kind (gtk2 does the same). }
+  if not WSCheckHandleAllocated(ACustomComboBox, 'SetStyle') then
+    Exit;
+  AWidget := TGtk4Widget(ACustomComboBox.Handle);
+  if AWidget is TGtk4DropDown then
+  begin
+    if NewStyle.HasEditBox or
+       (TGtk4DropDown(AWidget).OwnerDrawn <> NewStyle.IsOwnerDrawn) then
+      RecreateWnd(ACustomComboBox);
+  end else
+  if (not NewStyle.HasEditBox)
+  or ((AWidget is TGtk4ComboBox)
+    and ((TGtk4ComboBox(AWidget).OwnerDrawn <> NewStyle.IsOwnerDrawn)
+      or (TGtk4ComboBox(AWidget).OwnerDrawVariable <> NewStyle.IsVariable))) then
+    { the editable combo's list is owner-drawn or not from creation on too }
+    RecreateWnd(ACustomComboBox);
 end;
 
 class function TGtk4WSCustomComboBox.GetItems(const ACustomComboBox: TCustomComboBox
@@ -1114,8 +1200,15 @@ var
   AWidget: TGtk4Widget;
 begin
   if not WSCheckHandleAllocated(ACustomComboBox, 'SetItemHeight') then Exit;
-  if AItemHeight <= 0 then Exit;
   AWidget := TGtk4Widget(ACustomComboBox.Handle);
+  { owner-drawn rows are measured by the LCL, not by CSS; 0 means "the
+    default again", which the LCL answers when it is asked }
+  if (AWidget is TGtk4ComboBox) and TGtk4ComboBox(AWidget).OwnerDrawn then
+  begin
+    TGtk4ComboBox(AWidget).OwnerDrawRemeasure;
+    Exit;
+  end;
+  if AItemHeight <= 0 then Exit;
   if not (AWidget is TGtk4ComboBox) then Exit;
   CSSProvider := gtk_css_provider_new;
   CSSStr := 'listview > row { min-height: ' + IntToStr(AItemHeight) + 'px; }';
@@ -1317,8 +1410,26 @@ end;
 
 class procedure TGtk4WSCustomEdit.Cut(const ACustomEdit: TCustomEdit);
 begin
+  { a read-only edit is not changed by code-driven cut/paste either (gtk2:
+    TEdit and TMemo, qt5: TMemo) }
+  if ACustomEdit.ReadOnly then Exit;
   ACustomEdit.CopyToClipboard;
   ACustomEdit.ClearSelection;
+end;
+
+class procedure TGtk4WSCustomEdit.SetSelText(const ACustomEdit: TCustomEdit;
+  const NewSelText: string);
+var
+  W: TGtk4Widget;
+begin
+  if not WSCheckHandleAllocated(ACustomEdit, 'SetSelText') then
+    Exit;
+  W := TGtk4Widget(ACustomEdit.Handle);
+  { a plain GtkEntry only: a spin button formats its text itself }
+  if (W is TGtk4Entry) and Gtk4IsEntry(PGObject(W.Widget)) then
+    TGtk4Entry(W).SetSelText(NewSelText)
+  else
+    inherited SetSelText(ACustomEdit, NewSelText);
 end;
 
 class procedure TGtk4WSCustomEdit.Copy(const ACustomEdit: TCustomEdit);
@@ -1328,9 +1439,18 @@ begin
 end;
 
 class procedure TGtk4WSCustomEdit.Paste(const ACustomEdit: TCustomEdit);
+var
+  S: string;
 begin
+  if ACustomEdit.ReadOnly then Exit;
   if Clipboard.HasFormat(CF_TEXT) then
-    ACustomEdit.SelText := Clipboard.AsText;
+  begin
+    { '' is also what a failed read gives (an owner that offers text but does
+      not answer): never replace the selection with nothing }
+    S := Clipboard.AsText;
+    if S <> '' then
+      ACustomEdit.SelText := S;
+  end;
 end;
 
 class procedure TGtk4WSCustomEdit.SetBorderStyle(
@@ -1370,6 +1490,15 @@ begin
   Result := TLCLHandle(AGtkMemo);
 end;
 
+class procedure TGtk4WSCustomMemo.SetBorderStyle(const AWinControl: TWinControl;
+  const ABorderStyle: TBorderStyle);
+begin
+  if not WSCheckHandleAllocated(AWinControl, 'SetBorderStyle') then
+    Exit;
+  { Same call as CreateHandle makes. }
+  TGtk4Memo(AWinControl.Handle).BorderStyle := ABorderStyle;
+end;
+
 class procedure TGtk4WSCustomMemo.AppendText(const ACustomMemo: TCustomMemo;
   const AText: string);
 var
@@ -1398,17 +1527,26 @@ begin
   Result := TGtk4MemoStrings.Create(ACustomMemo);
 end;
 
-class procedure TGtk4WSCustomMemo.SetScrollbars(const ACustomMemo: TCustomMemo; const NewScrollbars: TScrollStyle);
+class function TGtk4WSCustomMemo.GetDefaultClientRect(const AWinControl: TWinControl;
+  const aLeft, aTop, aWidth, aHeight: integer; var aClientRect: TRect): boolean;
 var
-  AScrollStyle: TGtkScrollStyle;
+  R: TRect;
+begin
+  Result := AWinControl.HandleAllocated
+    and (TObject(AWinControl.Handle) is TGtk4ScrollableWin)
+    and Gtk4FixedBarsClientRect(TGtk4ScrollableWin(AWinControl.Handle), aWidth, aHeight, R);
+  if Result then
+    aClientRect := R;
+end;
+
+class procedure TGtk4WSCustomMemo.SetScrollbars(const ACustomMemo: TCustomMemo; const NewScrollbars: TScrollStyle);
 begin
   if not WSCheckHandleAllocated(ACustomMemo, 'SetScrollBars') then
     Exit;
-  AScrollStyle := Gtk4TranslateScrollStyle(ACustomMemo.ScrollBars);
   TGtk4Memo(ACustomMemo.Handle).BeginUpdate;
-  TGtk4Memo(ACustomMemo.Handle).HScrollBarPolicy := AScrollStyle.Horizontal;
-  TGtk4Memo(ACustomMemo.Handle).VScrollBarPolicy := AScrollStyle.Vertical;
+  Gtk4SetMemoScrollStyle(TGtk4Memo(ACustomMemo.Handle).GetScrolledWindow, NewScrollbars);
   TGtk4Memo(ACustomMemo.Handle).EndUpdate;
+  Gtk4ScrollStyleChanged(TGtk4Memo(ACustomMemo.Handle)); { nothing after this }
 end;
 
 class procedure TGtk4WSCustomMemo.SetWantTabs(const ACustomMemo: TCustomMemo; const NewWantTabs: boolean);
@@ -1476,12 +1614,16 @@ class function TGtk4WSCustomMemo.GetSelStart(const ACustomEdit: TCustomEdit
   ): integer;
 var
   ABuffer: PGtkTextBuffer;
-  AIter: TGtkTextIter;
+  AIter, AEnd: TGtkTextIter;
   AMark: PGtkTextMark;
 begin
   Result := 0;
   if not WSCheckHandleAllocated(ACustomEdit, 'GetSelStart') then Exit;
   ABuffer := PGtkTextView(TGtk4Memo(ACustomEdit.Handle).GetContainerWidget)^.get_buffer;
+  { the start of the selection, wherever the caret is: after Shift+Right or a
+    forward drag the insert mark is at the end of the selection }
+  if ABuffer^.get_selection_bounds(@AIter, @AEnd) then
+    Exit(AIter.get_offset);
   AMark := ABuffer^.get_insert;
   ABuffer^.get_iter_at_mark(@AIter, AMark);
   Result := AIter.get_offset;
@@ -1588,9 +1730,13 @@ var
 begin
   if not WSCheckHandleAllocated(ACustomEdit, 'SetSelLength') then Exit;
   ABuffer := PGtkTextView(TGtk4Memo(ACustomEdit.Handle).GetContainerWidget)^.get_buffer;
-  { Get current cursor position as selection start }
-  AMark := ABuffer^.get_insert;
-  ABuffer^.get_iter_at_mark(@AInsert, AMark);
+  { The selection start is the anchor, as in GetSelStart (after a forward
+    selection the insert mark is at its end); without a selection, the caret }
+  if not ABuffer^.get_selection_bounds(@AInsert, @ABound) then
+  begin
+    AMark := ABuffer^.get_insert;
+    ABuffer^.get_iter_at_mark(@AInsert, AMark);
+  end;
   { Create bound iter at start + length }
   ABuffer^.get_iter_at_offset(@ABound, AInsert.get_offset + NewLength);
   ABuffer^.select_range(@AInsert, @ABound);
@@ -1598,12 +1744,22 @@ end;
 
 { TGtk4WSCustomStaticText }
 
+{ see TGtk4WSCustomGroupBox.GetText }
+class function TGtk4WSCustomStaticText.GetText(const AWinControl: TWinControl;
+  var AText: String): Boolean;
+begin
+  Result := False;
+end;
+
 class function TGtk4WSCustomStaticText.CreateHandle(
   const AWinControl: TWinControl; const AParams: TCreateParams): TLCLHandle;
 var
   AStaticText: TGtk4StaticText;
 begin
   AStaticText := TGtk4StaticText.Create(AWinControl, AParams);
+  { The frame keeps the theme's border until a style is applied, so the
+    default sbsNone showed one. }
+  AStaticText.StaticBorderStyle := TCustomStaticText(AWinControl).BorderStyle;
   Result := TLCLHandle(AStaticText);
 end;
 
@@ -1698,6 +1854,9 @@ begin
   Result := cbUnchecked;
   if not WSCheckHandleAllocated(ACustomCheckBox, 'RetrieveState') then
     Exit;
+  { see Gtk4ToggleFlushWidget }
+  if Gtk4ToggleFlushWidget = TGtk4Widget(ACustomCheckBox.Handle) then
+    Exit(Gtk4ToggleFlushOld);
   Result := TGtk4CheckBox(ACustomCheckBox.Handle).State;
 end;
 
@@ -1713,7 +1872,18 @@ class procedure TGtk4WSCustomCheckBox.SetState(const ACustomCheckBox: TCustomChe
 begin
   if not WSCheckHandleAllocated(ACustomCheckBox, 'SetState') then
     Exit;
-  TGtk4CheckBox(ACustomCheckBox.Handle).State := NewState;
+  { The LCL notifies the change itself (TCustomCheckBox.SetState ->
+    DoClickOnChange): keep the native 'toggled' of this write away from it,
+    or OnChange fires twice (qt5 does the same). Group peers of a radio
+    button are other widgets and still report their own change. }
+  if Gtk4ToggleFlushWidget = TGtk4Widget(ACustomCheckBox.Handle) then
+    Gtk4ToggleFlushWidget := nil;
+  TGtk4CheckBox(ACustomCheckBox.Handle).BeginUpdate;
+  try
+    TGtk4CheckBox(ACustomCheckBox.Handle).State := NewState;
+  finally
+    TGtk4CheckBox(ACustomCheckBox.Handle).EndUpdate;
+  end;
 end;
 
 class procedure TGtk4WSCustomCheckBox.SetAlignment(

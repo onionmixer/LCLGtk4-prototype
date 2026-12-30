@@ -1,5 +1,8 @@
 # GTK4 WSControls Runtime Validation
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Fixed since: `ScrollBy` (`77e306f`), `PaintTo` (`2d5870d`), maximum constraints (`c2d314c`), drag images (`8f1ae3c`).
+
 Rollback point: recorded in repository history before the broader LCL widgetset audit work; no implementation files are changed by this validation pass.
 
 ## Scope

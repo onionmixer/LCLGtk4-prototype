@@ -3,6 +3,8 @@
 작성: 2026-07-02 (Session 76). 관련 분석: 프로젝트 메모리 `palette-hover-flicker-analysis`,
 진단 로그 `/tmp/laz_diag_s76b.log`.
 
+**상태: 구현 완료(`306096f`, 2026-07-02), 사용자 확인됨.** 최대 크기는 이제 `notify::default-size` 에서 되돌리는 방식으로만 지킨다. 아래는 작성할 때의 계획이다.
+
 ## 1. 확정된 원인 (계측 로그 + GTK 소스로 입증)
 
 증상: X11(GNOME Shell/Mutter)에서 메인 IDE 창의 팔레트/메뉴바 hover 시 창 폭 전체의
@@ -116,5 +118,5 @@ R4. 다른 폼(예: 고정 크기 대화상자)의 최대 크기 강제도 스�
 
 ## 5. 롤백
 
-rollback point: `02941dc`(현재 HEAD, 워킹트리에 TEMP-DIAG만 추가된 상태).
+rollback point: `02941dc`(작성 당시의 HEAD, 워킹트리에 TEMP-DIAG만 추가된 상태).
 변경은 LCL gtk4 백엔드 3개 지점 호출 제거가 전부라 revert 용이.

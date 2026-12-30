@@ -146,6 +146,11 @@ begin
     { Inside the header area }
     if TypeName = 'GtkButton' then
       Result := cpTitleBtn
+    { The month label sits in a GtkStack (the only one in the header), and
+      the pick can answer the stack itself (measured after a date change on
+      a calendar that does not have the focus). }
+    else if TypeName = 'GtkStack' then
+      Result := cpTitleMonth
     else if TypeName = 'GtkLabel' then
     begin
       { Header label — determine if month or year.
@@ -202,7 +207,14 @@ begin
   if not WSCheckHandleAllocated(ACalendar, 'SetDateTime') then
     Exit;
   DecodeDate(ADateTime, Year, Month, Day);
-  TGtk4Calendar(ACalendar.Handle).SetDate(Year, Month - 1, Day);
+  { a date set by code is not a user change: no LM_DAYCHANGED/MONTHCHANGED/
+    YEARCHANGED (qt5 does the same); the native callbacks check InUpdate }
+  TGtk4Calendar(ACalendar.Handle).BeginUpdate;
+  try
+    TGtk4Calendar(ACalendar.Handle).SetDate(Year, Month - 1, Day);
+  finally
+    TGtk4Calendar(ACalendar.Handle).EndUpdate;
+  end;
 end;
 
 class procedure TGtk4WSCustomCalendar.SetDisplaySettings(const ACalendar: TCustomCalendar;

@@ -30,6 +30,8 @@ def parse(f):
         if m: cur=m.group(1); regions[cur]={w:{'D':[], 'M':[], 'U':[], 'C':0} for w in ('target','form','child')}; continue
         m=rxst.match(line)
         if m: states[m.group(1)]=dict(kv.split('=',1) for kv in m.group(2).split() if '=' in kv); continue
+        m=re.match(r'^\s*\d+ READY .* client=(\d+)x(\d+)', line)
+        if m: states['__client__']=(int(m.group(1)),int(m.group(2)))
         if re.match(r'^\s*\d+ DONE', line): done=True
         if line.startswith('PROCEXIT'): states['__exit__']=line.split()[1] if len(line.split())>1 else '?'
         m=rxev.match(line)
@@ -161,10 +163,13 @@ for ctl in sorted(data):
                             if dx>12 or dy>12: failures.append('%s/client: gtk4 press (%d,%d) vs qt5 (%d,%d)'%(ctl,t['D'][0][0],t['D'][0][1],q['target']['D'][0][0],q['target']['D'][0][1]))
                 st=g[1].get('start',{})
                 if 'vrange' in st and t['M']:
-                    ch=int(st['vrange'].split('/')[1]) if '/' in st['vrange'] else 0
+                    # the client size the harness printed; the page of the range is in the control's own
+                    # units (SynEdit: lines and columns), which GetScrollInfo now returns on gtk4 as on qt5
+                    cl=g[1].get('__client__')
+                    ch=cl[1] if cl else (int(st['vrange'].split('/')[1]) if '/' in st['vrange'] else 0)
                     ys=[p[1] for p in t['M']]; xs=[p[0] for p in t['M']]
                     if ch and (max(ys)>ch+40 or min(ys)<-40): failures.append('%s/%s: Move y %d..%d outside client height %d'%(ctl,reg,min(ys),max(ys),ch))
-                    cw=int(st['hrange'].split('/')[1]) if '/' in st.get('hrange','') else 0
+                    cw=cl[0] if cl else (int(st['hrange'].split('/')[1]) if '/' in st.get('hrange','') else 0)
                     if cw and (max(xs)>cw+140 or min(xs)<-40): failures.append('%s/%s: Move x %d..%d outside client width %d'%(ctl,reg,min(xs),max(xs),cw))   # contentdrag ends 60px outside
                 if changed('c2sdrift'): failures.append('%s/%s: ClientToScreen drift changed'%(ctl,reg))
         prev=reg

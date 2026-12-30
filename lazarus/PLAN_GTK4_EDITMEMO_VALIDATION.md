@@ -1,5 +1,8 @@
 # PLAN: GTK4 TEdit / TMemo Validation
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Fixed since: `TEdit.Undo` (`859a8d4`), `CanUndo` (`5442f80`), undo after text set by code (`b0ecb14`), memo sizes and `ScrollBars` (`6adf60e`, `7d6c8a7`).
+
 ## Rollback / Reference Point
 
 - Rollback commit: `592e97e7d32b415946b84519dc7ed89520b3ef8e`

@@ -34,6 +34,7 @@ type
     fDialogType:longint;
     Dialog: PGtkDialog;
     DialogResult: Integer;
+    EscResult: Integer;  { CreatePrompt: what btn_result says when the dialog was closed (Escape, [X]) }
     constructor CreateAsk(const DialogCaption, DialogMessage: string;
        DialogType: LongInt; Buttons: TDialogButtons; HelpCtx: Longint);
     constructor CreatePrompt(const DialogCaption, DialogMessage: string;
@@ -291,7 +292,11 @@ end;
 
 function TGtk4DialogFactory.btn_result: integer;
 begin
-  Result:=gtk_resp_to_btn(TGtkResponseType(DialogResult));
+  { not a button id: the LCL uses the result as an index (MessageDlg) }
+  if DialogResult = Integer(GTK_RESPONSE_DELETE_EVENT) then
+    Result:=EscResult
+  else
+    Result:=gtk_resp_to_btn(TGtkResponseType(DialogResult));
 end;
 
 class function TGtk4DialogFactory.MessageType(ADialogType:longint):TGtkMessageType;
@@ -490,6 +495,7 @@ var
   Btns: TGtkButtonsType;
 begin
   DialogResult := EscapeResult;
+  EscResult := EscapeResult;
   fDialogType := DialogType;
   GtkDialogType := MessageType(fDialogType); // map LCLINTF -> GTK
   pButtons:=Buttons;

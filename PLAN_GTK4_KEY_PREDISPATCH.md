@@ -1,7 +1,7 @@
 # PLAN: GTK4 네이티브 위젯이 선점하는 키의 LCL 전달 (pre-dispatch) — 계획서
 
 작성: 2026-09-11 (세션 Claude Fable 5.1). 요청: `REQUEST_2026-09-11_ENTRY_RETURN_KEYDOWN.md`.
-대상 트리: `lazarus/` @ `a90e6d2`, GTK 4.6.9 (`gtk-4.6.9/` 소스로 대조). 상태: **계획(코드 변경 없음)**.
+대상 트리: `lazarus/` @ `a90e6d2`, GTK 4.6.9 (`gtk-4.6.9/` 소스로 대조). 상태: **구현 완료** — 편집 계열은 2026-09-11(`d7b7330` … `057dd09`), §10 에서 미룬 스핀·콤보·목록·단추·Tab·화살표는 2026-12-26 ~ 28(`39c35ac`, `8f1ae3c`). 아래 본문은 작성할 때의 계획이다. 지금 규칙은 `GTK4_LCL_RULES.md` §1.
 교차검토: codex CLI `gpt-6-astra` read-only → 회신은 전건 코드 대조로 재검증(`codex-review-verify` 절차). 결과는 §9.
 
 ---
@@ -389,7 +389,7 @@ release 도착 여부, `Key:=0`(eatlist)·폼 KeyPreview 거부, 자동 반복(x
 기각한 항목: 없음. 미검증으로 남긴 것: fcitx5-gtk 재전송 동작과 fcitx-hangul 의 Return 처리(저장소에 소스 없음 →
 사용자 실기 게이트로 이관).
 
-## 10. 사용자 결정 필요
+## 10. 사용자 결정 필요 (작성 당시 — 모두 정해져 구현됐다)
 
 1. 필수 범위(§0) 승인 여부: TEdit/TSpinEdit/편집 콤보 + KP_Enter 문자열 + 편집 계열 Up/Down 포커스 유지.
 2. D1/D2(스핀 크래시·초기값) 를 이 시리즈의 Phase 0 로 넣을지, 별도 세션으로 뺄지.

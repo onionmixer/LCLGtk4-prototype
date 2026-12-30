@@ -1,5 +1,8 @@
 # PLAN: GTK4 TCustomScrollBar Validation and Fix Scope
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Fixed in `0b5cd16`.
+
 ## Rollback / Reference Point
 
 - Rollback commit: `592e97e7d32b415946b84519dc7ed89520b3ef8e`

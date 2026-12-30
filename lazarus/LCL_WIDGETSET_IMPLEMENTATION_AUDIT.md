@@ -1,5 +1,9 @@
 # LCL Widgetset Implementation Manual Audit
 
+> **Status 2026-12-30: history (audit of 2026-07).** The status values in the tables (`partial`, `stub_or_noop`, `usable_with_limits` ...) were not updated after 2026-07-12.
+> In December 2026 the widgetset was reviewed again against Qt5 and the differences were fixed: `REVIEW_GTK4_VS_QT5_PARITY.md`, `PLAN_GTK4_PARITY_FIXES.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Open items are in `TODO.md`, known differences in `tools/parity/matrix/known.txt`.
+
 This document tracks a manual source-level comparison of LCL widgetset behavior across GTK2, Qt5, and GTK4.
 
 The purpose is to identify GTK4 work scope before implementation changes. This is not a mechanically generated coverage report. Every conclusion in this document must be based on direct source review.
@@ -835,7 +839,7 @@ Item method judgments:
 | `ItemSetChecked` | `partial` | TreeView queues redraw. ColumnView/GridView path does not queue redraw in `ItemSetChecked`; it relies on later bind/draw. Programmatic checkbox changes need runtime verification. |
 | `ItemGetState/ItemSetState` | `usable_with_limits` | Selected state is backed by `GtkSelectionModel`; focused state is not supported precisely for ColumnView/GridView. |
 | `ItemSetStateImage` | `usable_with_limits` (implemented 2026-07-10) | Was `missing`. Renders via factory bind (qt5 icon-slot semantics) and refreshes the row through a GtkStringList splice (`ItemRebindRow`) because neither queue_draw nor a same-object items-changed rebinds. See `PLAN_GTK4_LISTVIEW_VALIDATION.md` → Implementation Fix 2. |
-| `ItemSetImage` | `partial` | Basic redraw/rebind exists, but `vsSmallIcon` image-list routing is wrong and subitem image behavior needs deeper review. |
+| `ItemSetImage` | `partial` | Corrected 2026-12-24: the row was a redraw request only at the time of this audit. Since P8a (`PLAN_GTK4_PARITY_FIXES.md`, W-33) the GtkImage of a bound report row is updated directly; grid views (`vsIcon`/`vsSmallIcon`) and subitem images still only ask for a redraw (N-66). |
 | `ItemSetText/ItemUpdate` | `usable_with_limits` | ColumnView/GridView queue redraw/rebind. This should update visible cells but needs runtime checks for off-screen rows and owner-data. |
 | `ItemShow` | `partial` | GTK4 uses adjustment approximation for ColumnView/GridView because no direct scroll-to-item API is used. Qt5 has direct `scrollToItem`; GTK2 has `gtk_tree_view_scroll_to_cell`/`gtk_icon_view_scroll_to_path`. |
 | `ItemDisplayRect` | `partial` | ColumnView/GridView can return visible item widget rects only; off-screen exact rectangles are unavailable in this code path. Qt5 can return native visual rects. |
@@ -2041,7 +2045,7 @@ Form-method judgments:
 | Border style and border icons | `usable_with_limits` | Decoration/resizability and close deletability are handled; minimize/maximize button control is WM-limited on GTK4. |
 | Form style / stay-on-top | `backend_limited` | GTK4 4.6 path explicitly cannot implement keep-above without focus side effects. |
 | Icon | `usable_with_limits` | Big icon or app icon is assigned to `TGtk4Window.Icon`, which copies the pixbuf and calls GTK window icon setter. Needs icon-size/multi-resolution tests. |
-| ShowInTaskbar | `usable_with_limits` | Uses GTK skip-taskbar hint. Behavior remains WM/compositor dependent. |
+| ShowInTaskbar | `usable_with_limits` | Corrected 2026-12-24: at the time of this audit the binding was empty (GTK 4 has no skip-taskbar property). Since P10 (`PLAN_GTK4_PARITY_FIXES.md`, E-WA-08) X11 uses `gdk_x11_surface_set_skip_taskbar_hint`; nothing on Wayland. Behavior remains WM/compositor dependent. |
 | Z position | `backend_limited` | Front is approximated; sending to back is unsupported by GTK4/Wayland compositor-managed stacking. |
 | Alpha blend | `usable_with_limits` | Uses GTK widget opacity because GTK4 removed window opacity. Needs decorated/undecorated tests. |
 | Drop files | `usable_with_limits` | Uses `GtkDropTarget` and `GdkFileList`; needs real drag/drop tests from file managers. |
@@ -3408,7 +3412,7 @@ First-pass judgments:
 | Feature group | GTK4 status | Reason |
 | --- | --- | --- |
 | StaticText alignment/text | `usable` | Label text and xalign are wired. |
-| StaticText border style | `usable` (fixed 2026-07-11) | Was `backend_limited`. GTK4 removed the frame shadow API, so BorderStyle is now driven by CSS classes; getter returns the stored value. See Update above. |
+| StaticText border style | `usable` (fixed 2026-07-11) | Was `backend_limited`. GTK4 removed the frame shadow API, so BorderStyle is now driven by CSS classes; getter returns the stored value. See Update above. Corrected 2026-12-24: the style given at creation was not applied until P8a (`PLAN_GTK4_PARITY_FIXES.md`, W-14); only a change at run time worked. |
 | Button basic behavior | `usable` (fixed 2026-07-10) | SetDefault no longer routes through the set_can_default→set_can_focus binding stub (which made the Default button unfocusable when it lost active-default); now set_receives_default. Return stays LCL-driven (gtk2 parity). |
 | widget shortcuts | `stub_or_noop` (intentional, documented 2026-07-10) | Disabled on purpose: the LCL processes TShortCut itself; GTK widget-level shortcuts would double-activate. |
 | CheckBox state | `usable_with_limits` | Checked/unchecked/grayed transitions all work (grayed-exit fixed 2026-07-11, see above); alignment uses widget direction and needs RTL/layout tests. |

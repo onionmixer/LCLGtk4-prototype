@@ -104,7 +104,20 @@ begin
   {$endif}
   Result := False;
   if IsValidHandle(Handle) then
+  begin
     Result := TGtk4Widget(Handle).ClientToScreen(P);
+    { A scrolling control: the LCL wants the place of the scrolled origin
+      (TScrollingWinControl.ClientToScreen adds the scroll position back, and
+      a TLabel in the box takes its screen position from this). qt5 does the
+      same (MapToGlobal with the scroll offset), gtk2 measured the same. }
+    if Result and (TGtk4Widget(Handle).LCLObject is TScrollingWinControl) then
+      with TScrollingWinControl(TGtk4Widget(Handle).LCLObject) do
+        if (HorzScrollBar <> nil) and (VertScrollBar <> nil) then
+        begin
+          Dec(P.X, HorzScrollBar.Position);
+          Dec(P.Y, VertScrollBar.Position);
+        end;
+  end;
   {$ifdef VerboseGtk4WinApi}
     DebugLn('Trace:< [TGtk4WidgetSet.ClientToScreen] ',dbgs(P),' result=',dbgs(Result));
   {$endif}
@@ -154,8 +167,16 @@ begin
   end;
 end;
 
-{ Helper record for async clipboard read operations }
+{ Clipboard reads wait for GDK's asynchronous answer in a nested main loop.
+  An owner that never answers (a stopped or hung application) must not stop
+  this application for good: the wait is bounded. The state of one read lives
+  on the heap, because GDK can call back after the waiter gave up; the callback
+  then releases the result and the record. }
+const
+  Gtk4ClipboardReadTimeoutMs = 5000;
+
 type
+  PClipboardReadInfo = ^TClipboardReadInfo;
   TClipboardReadInfo = record
     Loop: PGMainLoop;
     Text: PgChar;
@@ -163,8 +184,24 @@ type
     Mime: PgChar;   { mime type GDK chose for gdk_clipboard_read_async }
     Error: PGError;
     Done: Boolean;
+    Abandoned: Boolean; { the waiter timed out: the callback frees everything }
+    TimeoutId: guint;
   end;
-  PClipboardReadInfo = ^TClipboardReadInfo;
+
+procedure Gtk4ClipboardReadFinished(Info: PClipboardReadInfo);
+begin
+  if Info^.Abandoned then
+  begin
+    if Info^.Text <> nil then g_free(Info^.Text);
+    if Info^.Stream <> nil then g_object_unref(Info^.Stream);
+    if Info^.Error <> nil then g_error_free(Info^.Error);
+    Dispose(Info);
+    Exit;
+  end;
+  Info^.Done := True;
+  if (Info^.Loop <> nil) and g_main_loop_is_running(Info^.Loop) then
+    g_main_loop_quit(Info^.Loop);
+end;
 
 { Callback for gdk_clipboard_read_text_async }
 procedure Gtk4ClipboardReadTextCB(source_object: PGObject;
@@ -175,9 +212,7 @@ begin
   Info := PClipboardReadInfo(user_data);
   Info^.Text := gdk4_clipboard_read_text_finish(PGdkClipboard(source_object),
     res, @Info^.Error);
-  Info^.Done := True;
-  if (Info^.Loop <> nil) and g_main_loop_is_running(Info^.Loop) then
-    g_main_loop_quit(Info^.Loop);
+  Gtk4ClipboardReadFinished(Info);
 end;
 
 { Callback for gdk_clipboard_read_async (arbitrary mime type) }
@@ -189,45 +224,96 @@ begin
   Info := PClipboardReadInfo(user_data);
   Info^.Stream := gdk4_clipboard_read_finish(PGdkClipboard(source_object),
     res, @Info^.Mime, @Info^.Error);
-  Info^.Done := True;
+  Gtk4ClipboardReadFinished(Info);
+end;
+
+function Gtk4ClipboardReadTimeoutCB(user_data: gpointer): gboolean; cdecl;
+var
+  Info: PClipboardReadInfo;
+begin
+  Result := False; { one shot: the source is gone after this }
+  Info := PClipboardReadInfo(user_data);
+  Info^.TimeoutId := 0;
   if (Info^.Loop <> nil) and g_main_loop_is_running(Info^.Loop) then
     g_main_loop_quit(Info^.Loop);
 end;
 
-{ Reads the raw bytes of one mime type from AClipboard into AStream. }
+{ Waits for the read started with Info and ACancel. True: the callback ran,
+  the caller owns Info and its result. False: timed out; the read is cancelled
+  and Info belongs to the callback - the caller must not touch it again. }
+function Gtk4ClipboardWaitRead(Info: PClipboardReadInfo; ACancel: PGCancellable): Boolean;
+begin
+  if not Info^.Done then
+  begin
+    Info^.Loop := g_main_loop_new(nil, False);
+    Info^.TimeoutId := g_timeout_add(Gtk4ClipboardReadTimeoutMs,
+      @Gtk4ClipboardReadTimeoutCB, Info);
+    g_main_loop_run(Info^.Loop);
+    if Info^.TimeoutId <> 0 then
+    begin
+      g_source_remove(Info^.TimeoutId);
+      Info^.TimeoutId := 0;
+    end;
+    g_main_loop_unref(Info^.Loop);
+    Info^.Loop := nil;
+  end;
+  Result := Info^.Done;
+  if not Result then
+  begin
+    { GIO may run the callback from inside the cancel }
+    Info^.Abandoned := True;
+    g_cancellable_cancel(ACancel);
+  end;
+  g_object_unref(ACancel);
+end;
+
+{ Reads the raw bytes of one mime type from AClipboard into AStream.
+  ATimedOut: the owner did not answer in time. }
 function Gtk4ClipboardReadMime(AClipboard: PGdkClipboard; const AMimeType: string;
-  AStream: TStream): Boolean;
+  AStream: TStream; out ATimedOut: Boolean): Boolean;
 var
-  Info: TClipboardReadInfo;
+  Info: PClipboardReadInfo;
+  ACancel: PGCancellable;
   MimeArr: array[0..1] of PgChar;
   ABuf: array[0..4095] of Byte;
   ABytesRead: gssize;
 begin
   Result := False;
-  FillChar(Info, SizeOf(Info), 0);
-  Info.Loop := g_main_loop_new(nil, False);
+  ATimedOut := False;
+  New(Info);
+  FillChar(Info^, SizeOf(Info^), 0);
+  ACancel := g_cancellable_new;
   MimeArr[0] := PgChar(AMimeType);
   MimeArr[1] := nil;
-  gdk4_clipboard_read_async(AClipboard, @MimeArr[0], 0, nil,
-    @Gtk4ClipboardReadCB, @Info);
-  if not Info.Done then
-    g_main_loop_run(Info.Loop);
-  g_main_loop_unref(Info.Loop);
-  if (Info.Error = nil) and (Info.Stream <> nil) then
+  gdk4_clipboard_read_async(AClipboard, @MimeArr[0], 0, ACancel,
+    @Gtk4ClipboardReadCB, Info);
+  if not Gtk4ClipboardWaitRead(Info, ACancel) then
   begin
-    { Read all data from the GInputStream }
-    repeat
-      ABytesRead := g_input_stream_read(Info.Stream, @ABuf[0], SizeOf(ABuf),
-        nil, nil);
-      if ABytesRead > 0 then
-        AStream.Write(ABuf[0], ABytesRead);
-    until ABytesRead <= 0;
-    g_input_stream_close(Info.Stream, nil, nil);
-    g_object_unref(Info.Stream);
-    Result := True;
+    ATimedOut := True;
+    Exit;
   end;
-  if Info.Error <> nil then
-    g_error_free(Info.Error);
+  try
+    if (Info^.Error = nil) and (Info^.Stream <> nil) then
+    begin
+      { Read all data from the GInputStream }
+      repeat
+        ABytesRead := g_input_stream_read(Info^.Stream, @ABuf[0], SizeOf(ABuf),
+          nil, nil);
+        if ABytesRead > 0 then
+          AStream.Write(ABuf[0], ABytesRead); { may raise: caller's stream }
+      until ABytesRead <= 0;
+      Result := True;
+    end;
+  finally
+    if Info^.Stream <> nil then
+    begin
+      g_input_stream_close(Info^.Stream, nil, nil);
+      g_object_unref(Info^.Stream);
+    end;
+    if Info^.Error <> nil then
+      g_error_free(Info^.Error);
+    Dispose(Info);
+  end;
 end;
 
 { True if the current clipboard content offers AMimeType. }
@@ -244,11 +330,13 @@ function TGtk4WidgetSet.ClipboardGetData(ClipboardType: TClipboardType;
   FormatID: TClipboardFormat; Stream: TStream): boolean;
 var
   AClipboard: PGdkClipboard;
-  Info: TClipboardReadInfo;
+  Info: PClipboardReadInfo;
+  ACancel: PGCancellable;
   AMimeType: string;
   ALen: Integer;
   AByte: Byte;
   RawText: TMemoryStream;
+  TimedOut: Boolean;
 begin
   Result := False;
   if (FormatID = 0) or (Stream = nil) then exit;
@@ -270,7 +358,7 @@ begin
     begin
       RawText := TMemoryStream.Create;
       try
-        if Gtk4ClipboardReadMime(AClipboard, 'text/plain', RawText) and
+        if Gtk4ClipboardReadMime(AClipboard, 'text/plain', RawText, TimedOut) and
            ((RawText.Size = 0) or g_utf8_validate(PgChar(RawText.Memory), RawText.Size, nil)) then
         begin
           if RawText.Size > 0 then
@@ -282,36 +370,41 @@ begin
       finally
         RawText.Free;
       end;
-      if Result then exit;
+      { an owner that does not answer will not answer the next request either }
+      if Result or TimedOut then exit;
     end;
 
     { Text: use the specialized text read which handles encoding }
-    FillChar(Info, SizeOf(Info), 0);
-    Info.Loop := g_main_loop_new(nil, False);
-    gdk4_clipboard_read_text_async(AClipboard, nil,
-      @Gtk4ClipboardReadTextCB, @Info);
+    New(Info);
+    FillChar(Info^, SizeOf(Info^), 0);
+    ACancel := g_cancellable_new;
+    gdk4_clipboard_read_text_async(AClipboard, ACancel,
+      @Gtk4ClipboardReadTextCB, Info);
+    if not Gtk4ClipboardWaitRead(Info, ACancel) then
+      exit; { timed out: Info now belongs to the callback }
 
-    if not Info.Done then
-      g_main_loop_run(Info.Loop);
-    g_main_loop_unref(Info.Loop);
-
-    if (Info.Error = nil) and (Info.Text <> nil) then
-    begin
-      ALen := Length(string(Info.Text));
-      if ALen > 0 then
-        Stream.Write(Info.Text^, ALen);
-      { Add null terminator - LCL expects it for text }
-      AByte := 0;
-      Stream.Write(AByte, 1);
-      g_free(Info.Text);
-      Result := True;
+    try
+      if (Info^.Error = nil) and (Info^.Text <> nil) then
+      begin
+        ALen := Length(string(Info^.Text));
+        if ALen > 0 then
+          Stream.Write(Info^.Text^, ALen); { may raise: caller's stream }
+        { Add null terminator - LCL expects it for text }
+        AByte := 0;
+        Stream.Write(AByte, 1);
+        Result := True;
+      end;
+    finally
+      if Info^.Text <> nil then
+        g_free(Info^.Text);
+      if Info^.Error <> nil then
+        g_error_free(Info^.Error);
+      Dispose(Info);
     end;
-    if Info.Error <> nil then
-      g_error_free(Info.Error);
   end
   else
     { Arbitrary mime type: use generic read }
-    Result := Gtk4ClipboardReadMime(AClipboard, AMimeType, Stream);
+    Result := Gtk4ClipboardReadMime(AClipboard, AMimeType, Stream, TimedOut);
 end;
 
 function TGtk4WidgetSet.ClipboardGetFormats(ClipboardType: TClipboardType;
@@ -387,19 +480,41 @@ var
   { The GdkClipboard whose "changed" signal is connected for the type, nil if none
     (a new display gives a new object, then it has to be connected again). }
   Gtk4ClipboardChangedOn: array[TClipboardType] of PGdkClipboard;
+  { The provider the LCL put on the clipboard, with a reference of ours (so the
+    address cannot be given to another provider while it is remembered). A
+    native widget of this process - Ctrl+C in an edit, a selection for the
+    primary - replaces the content while the clipboard stays "local". }
+  Gtk4ClipboardOurContent: array[TClipboardType] of PGdkContentProvider;
+
+procedure Gtk4ClipboardForgetContent(CT: TClipboardType);
+begin
+  if Gtk4ClipboardOurContent[CT] <> nil then
+  begin
+    g_object_unref(PGObject(Gtk4ClipboardOurContent[CT]));
+    Gtk4ClipboardOurContent[CT] := nil;
+  end;
+end;
 
 { "changed" handler: when the content is no longer local, another application
-  took the clipboard and the LCL must release its cached data. }
+  took the clipboard and the LCL must release its cached data. The same when
+  the content is local but not the provider the LCL set: a GtkText/GtkTextView
+  of this application copied (measured: Ctrl+C in a TEdit left Clipboard.AsText
+  at the text the program had set before). }
 procedure Gtk4ClipboardChangedCB(clipboard: PGdkClipboard; user_data: gpointer); cdecl;
 var
   CT: TClipboardType;
   Proc: TClipboardRequestEvent;
 begin
   CT := TClipboardType(PtrUInt(user_data));
-  if Assigned(Gtk4ClipboardOnRequest[CT]) and not gdk4_clipboard_is_local(clipboard) then
+  { the clipboard of a display that is no longer the one in use }
+  if clipboard <> Gtk4ClipboardChangedOn[CT] then exit;
+  if Assigned(Gtk4ClipboardOnRequest[CT])
+  and ((not gdk4_clipboard_is_local(clipboard))
+    or (gdk4_clipboard_get_content(clipboard) <> Gtk4ClipboardOurContent[CT])) then
   begin
     Proc := Gtk4ClipboardOnRequest[CT];
     Gtk4ClipboardOnRequest[CT] := nil;
+    Gtk4ClipboardForgetContent(CT);
     Proc(0, nil);
   end;
 end;
@@ -450,6 +565,7 @@ begin
   begin
     { Release ownership - clear the callback first, set_content emits "changed" }
     Gtk4ClipboardOnRequest[ClipboardType] := nil;
+    Gtk4ClipboardForgetContent(ClipboardType);
     gdk4_clipboard_set_content(AClipboard, nil);
     Result := True;
     exit;
@@ -501,9 +617,28 @@ begin
   begin
     { Create a union provider from all individual providers }
     AUnion := gdk4_content_provider_new_union(@AProviders[0], ProvCount);
+    { remembered before it is set: "changed" is emitted from set_content, while
+      the callback of the previous content may still be registered }
+    Gtk4ClipboardForgetContent(ClipboardType);
+    Gtk4ClipboardOurContent[ClipboardType] := AUnion;
+    g_object_ref(PGObject(AUnion));
     Result := gdk4_clipboard_set_content(AClipboard, AUnion);
-    { The union takes ownership of child providers, and clipboard takes
-      ownership of the union. We don't need to unref them. }
+    if not Result then
+      Gtk4ClipboardForgetContent(ClipboardType);
+    { The union owns the child providers (it keeps the pointers it is given).
+      The clipboard takes its own reference to the union
+      (gdk_clipboard_set_content: transfer none), so ours goes here. }
+    g_object_unref(AUnion);
+  end
+  else if Assigned(Gtk4ClipboardOnRequest[ClipboardType]) then
+  begin
+    { Nothing to offer (Clipboard.AsText := '', or formats whose data is
+      requested later), but an earlier snapshot of this application is still
+      on the clipboard: it is stale now, take it away. A clipboard owned by
+      somebody else is left alone. }
+    Gtk4ClipboardOnRequest[ClipboardType] := nil;
+    Gtk4ClipboardForgetContent(ClipboardType);
+    gdk4_clipboard_set_content(AClipboard, nil);
   end;
   { Store the callback only when we really own the clipboard now }
   if Result then
@@ -538,10 +673,14 @@ begin
     exit;
   RDest := TGtk4Region(Dest).Handle;
   RSrc1 := TGtk4Region(Src1).Handle;
-  if (fnCombineMode<>RGN_COPY) and not IsValidGDIObject(Src2) then
-    exit
-  else
+  { RGN_COPY uses Src1 only; Src2 may be 0 }
+  RSrc2 := nil;
+  if fnCombineMode <> RGN_COPY then
+  begin
+    if not IsValidGDIObject(Src2) then
+      exit;
     RSrc2 := TGtk4Region(Src2).Handle;
+  end;
   AStatus := CAIRO_STATUS_READ_ERROR;
   ARegion := nil;
   case fnCombineMode of
@@ -552,7 +691,7 @@ begin
      end;
      RGN_COPY:
      begin
-       ARegion := cairo_region_copy(RSrc2);
+       ARegion := cairo_region_copy(RSrc1);
        AStatus := CAIRO_STATUS_SUCCESS;
      end;
      RGN_DIFF:
@@ -571,19 +710,23 @@ begin
        AStatus := cairo_region_xor(ARegion, RSrc2);
      end;
   end;
-  if (AStatus <> CAIRO_STATUS_SUCCESS) or (ARegion = nil) or cairo_region_is_empty(ARegion) then
-    Result := NullRegion
-  else
+  if (AStatus <> CAIRO_STATUS_SUCCESS) or (ARegion = nil) then
   begin
-
-    cairo_region_destroy(RDest);
-    RDest := cairo_region_copy(ARegion);
-    TGtk4Region(Dest).Handle := RDest;
-    if cairo_region_num_rectangles(ARegion) > 1 then
-      Result := ComplexRegion
-    else
-      Result := SimpleRegion;
+    { unknown mode or cairo failure: Dest is left as it was }
+    if ARegion <> nil then
+      cairo_region_destroy(ARegion);
+    exit;
   end;
+  { Dest receives the result also when it is empty (NULLREGION) }
+  cairo_region_destroy(RDest);
+  RDest := cairo_region_copy(ARegion);
+  TGtk4Region(Dest).Handle := RDest;
+  if cairo_region_is_empty(ARegion) then
+    Result := NullRegion
+  else if cairo_region_num_rectangles(ARegion) > 1 then
+    Result := ComplexRegion
+  else
+    Result := SimpleRegion;
   {$IFDEF VerboseGtk4DeviceContext}
   if Result <> NullRegion then
   begin
@@ -601,6 +744,9 @@ var
   NewBits: PByte;
   NewBitsSize: PtrUInt;
   ARowStride, RSS: Integer;
+  PixRow, PixCol: Integer;
+  Pix: PByte;
+  PixT: Byte;
 begin
   {$IFDEF VerboseGtk4WinAPI}
     DebugLn('Trace:> [Gtk4WinAPI CreateBitmap]',
@@ -630,6 +776,22 @@ begin
       NewBits := AllocMem(RSS * Height);
       Move(BitmapBits^, NewBits^, RSS * Height);
     end;
+    { 32 bit pixels come blue first (a DIB), which is also how a TGtk4Image
+      keeps them; the constructor expects red first, as
+      RawImage_CreateBitmaps gives them, and turns that round. Without this
+      the bitmap was drawn with red and blue swapped. }
+    if (Format = CAIRO_FORMAT_ARGB32) and (BitCount = 32) and (NewBits <> nil) then
+      for PixRow := 0 to Height - 1 do
+      begin
+        Pix := NewBits + PixRow * ARowStride;
+        for PixCol := 0 to Width - 1 do
+        begin
+          PixT := Pix[0];
+          Pix[0] := Pix[2];
+          Pix[2] := PixT;
+          Inc(Pix, 4);
+        end;
+      end;
     Result := HBitmap(TGtk4Image.Create(NewBits, Width, Height, ARowStride, Format, True));
   end
   else
@@ -645,6 +807,14 @@ var
   ABrush: TGtk4Brush;
 begin
   Result := 0;
+  { a bitmap brush (TBrush.Bitmap): LCLIntf.CreatePatternBrush arrives here
+    as BS_PATTERN with the bitmap in lbHatch }
+  if (LogBrush.lbStyle = BS_PATTERN) and (LogBrush.lbHatch <> 0) then
+  begin
+    Result := CreatePatternBrush(HBITMAP(LogBrush.lbHatch));
+    if Result <> 0 then
+      exit;
+  end;
   ABrush := TGtk4Brush.Create;
   try
     ABrush.Style := LogBrush.lbStyle;
@@ -666,7 +836,7 @@ function TGtk4WidgetSet.CreatePatternBrush(ABitmap: HBITMAP): HBRUSH;
 var
   ABrush: TGtk4Brush;
   AImage: TGtk4Image;
-  Surface: Pcairo_surface_t;
+  Surface, Src: Pcairo_surface_t;
   cr: Pcairo_t;
   W, H: Integer;
 begin
@@ -681,12 +851,18 @@ begin
   if (W <= 0) or (H <= 0) then
     Exit;
 
-  { Create a Cairo image surface and render the pixbuf onto it }
+  { A copy of the bitmap as a cairo surface. The pixel memory of a
+    TGtk4Image is in cairo byte order (TGtk4DeviceContext.SetImage draws on it
+    as a cairo surface), so it is read the same way here;
+    gdk_cairo_set_source_pixbuf would swap red and blue. }
   Surface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, W, H);
   cr := cairo_create(Surface);
   try
-    gdk_cairo_set_source_pixbuf(cr, AImage.Handle, 0, 0);
+    Src := cairo_image_surface_create_for_data(AImage.Handle^.pixels,
+      AImage.Format, W, H, AImage.Handle^.rowstride);
+    cairo_set_source_surface(cr, Src, 0, 0);
     cairo_paint(cr);
+    cairo_surface_destroy(Src);
   finally
     cairo_destroy(cr);
   end;
@@ -698,6 +874,8 @@ begin
 
   ABrush.LogBrush.lbStyle := BS_PATTERN;
   ABrush.LogBrush.lbHatch := ABitmap;
+  { ApplyBrush uses the pattern only for a non-solid Style }
+  ABrush.Style := BS_PATTERN;
   Result := HBRUSH(ABrush);
 end;
 
@@ -821,6 +999,7 @@ end;
 function TGtk4WidgetSet.CreateIconIndirect(IconInfo: PIconInfo): HICON;
 var
   ATexture: PGdkTexture;
+  AGdkPixbuf: PGdkPixbuf;
 begin
   Result := 0;
   if IsValidGDIObject(IconInfo^.hbmColor) then
@@ -831,7 +1010,10 @@ begin
     end else
     begin
       // GTK4: gdk_cursor_new_from_pixbuf removed. Convert pixbuf→texture→cursor.
-      ATexture := gdk4_texture_new_for_pixbuf(TGtk4Image(IconInfo^.hbmColor).Handle);
+      AGdkPixbuf := Gtk4PixbufToGdkOrder(TGtk4Image(IconInfo^.hbmColor).Handle);
+      if AGdkPixbuf = nil then Exit;
+      ATexture := gdk4_texture_new_for_pixbuf(AGdkPixbuf);
+      g_object_unref(AGdkPixbuf);
       if ATexture <> nil then
       begin
         Result := HCURSOR({%H-}PtrUInt(gdk4_cursor_new_from_texture(ATexture,
@@ -1093,6 +1275,18 @@ function TGtk4WidgetSet.DrawEdge(DC: HDC; var ARect: TRect; Edge: Cardinal;
     TLColor, BRColor: TColor);
   var
     tlR, tlG, tlB, brR, brG, brB: Double;
+
+    { one pixel wide, as a filled rectangle: a stroked line leaves out its
+      last pixel with the default cap, and one of a single pixel altogether }
+    procedure Edge(X, Y, W, H: Integer);
+    begin
+      { only inside a rectangle that is left: with one row or column the
+        second edge of a corner would run outside it }
+      if (R.Right <= R.Left) or (R.Bottom <= R.Top) then exit;
+      cairo_rectangle(cr, X, Y, W, H);
+      cairo_fill(cr);
+    end;
+
   begin
     ColorToCairoRGB(ColorToRGB(TLColor), tlR, tlG, tlB);
     ColorToCairoRGB(ColorToRGB(BRColor), brR, brG, brB);
@@ -1100,32 +1294,24 @@ function TGtk4WidgetSet.DrawEdge(DC: HDC; var ARect: TRect; Edge: Cardinal;
     cairo_set_source_rgb(cr, tlR, tlG, tlB);
     if (grfFlags and BF_TOP) = BF_TOP then
     begin
-      cairo_move_to(cr, R.Left + 0.5, R.Top + 0.5);
-      cairo_line_to(cr, R.Right - 0.5, R.Top + 0.5);
-      cairo_stroke(cr);
+      Edge(R.Left, R.Top, R.Right - R.Left, 1);
       Inc(R.Top);
     end;
     if (grfFlags and BF_LEFT) = BF_LEFT then
     begin
-      cairo_move_to(cr, R.Left + 0.5, R.Top + 0.5);
-      cairo_line_to(cr, R.Left + 0.5, R.Bottom - 0.5);
-      cairo_stroke(cr);
+      Edge(R.Left, R.Top, 1, R.Bottom - R.Top);
       Inc(R.Left);
     end;
 
     cairo_set_source_rgb(cr, brR, brG, brB);
     if (grfFlags and BF_BOTTOM) = BF_BOTTOM then
     begin
-      cairo_move_to(cr, R.Left + 0.5, R.Bottom - 0.5);
-      cairo_line_to(cr, R.Right - 0.5, R.Bottom - 0.5);
-      cairo_stroke(cr);
+      Edge(R.Left, R.Bottom - 1, R.Right - R.Left, 1);
       Dec(R.Bottom);
     end;
     if (grfFlags and BF_RIGHT) = BF_RIGHT then
     begin
-      cairo_move_to(cr, R.Right - 0.5, R.Top + 0.5);
-      cairo_line_to(cr, R.Right - 0.5, R.Bottom - 0.5);
-      cairo_stroke(cr);
+      Edge(R.Right - 1, R.Top, 1, R.Bottom - R.Top);
       Dec(R.Right);
     end;
   end;
@@ -1188,7 +1374,7 @@ begin
       CairoDrawEdges(ctx.pcr, R, InnerTL, InnerBR);
 
     { Fill middle }
-    if (grfFlags and BF_MIDDLE) = BF_MIDDLE then
+    if ((grfFlags and BF_MIDDLE) = BF_MIDDLE) and (R.Right > R.Left) and (R.Bottom > R.Top) then
     begin
       ColorToCairoRGB(ColorToRGB(GetSysColor(COLOR_BTNFACE)), mR, mG, mB);
       cairo_set_source_rgb(ctx.pcr, mR, mG, mB);
@@ -1608,7 +1794,15 @@ end;
 function TGtk4WidgetSet.Ellipse(DC: HDC; x1, y1, x2, y2: Integer): Boolean;
 var
   bFill, bBorder: Boolean;
+  t: Integer;
 begin
+  Result := True;
+  { the box first, then its exclusive right/bottom edge: (20,10,10,30) is the
+    same ellipse as (10,10,20,30); an empty box draws nothing }
+  if x2 < x1 then begin t := x1; x1 := x2; x2 := t; end;
+  if y2 < y1 then begin t := y1; y1 := y2; y2 := t; end;
+  if (x1 = x2) or (y1 = y2) then
+    exit;
   bFill := TGtk4DeviceContext(DC).CurrentBrush.Style <> BS_NULL;
   bBorder := TGtk4DeviceContext(DC).CurrentPen.Style <> psClear;
   TGtk4DeviceContext(DC).drawEllipse(x1, y1, x2 - x1 - 1, y2 - y1 - 1, bFill, bBorder);
@@ -1627,7 +1821,8 @@ begin
   Result := False;
   if hWnd <> 0 then
   begin
-    Result := TGtk4Widget(HWND).Enabled;
+    { WinAPI: nonzero when the window was previously disabled (qt5, gtk2). }
+    Result := not TGtk4Widget(HWND).Enabled;
     TGtk4Widget(HWND).Enabled := bEnable;
   end;
 end;
@@ -1722,8 +1917,13 @@ var
     Result := -1;
     AFamilies := nil;
 
+    { a new context has no font map (and so no families) until one is set }
     AContext := pango_context_new();
+    if pango_cairo_font_map_get_default <> nil then
+      AContext^.set_font_map(pango_cairo_font_map_get_default);
     pango_context_list_families(AContext, @AFamilies, @Result);
+    if Result < 0 then
+      Result := 0;
     SetLength(Faces, Result);
     for i := 0 to Result - 1 do
     begin
@@ -1820,6 +2020,7 @@ var
     FontWeight: TPangoWeight;
     S: String;
     i: Integer;
+    FaceIdx: Integer;
   begin
     S := FontList[AIndex];
     Font := pango_font_description_from_string(PChar(S));
@@ -1842,9 +2043,19 @@ var
       if not pango_font_description_get_size_is_absolute(Font) then
         ALogFontA.lfHeight := PANGO_PIXELS(ALogFontA.lfHeight);
 
+      { Faces is in the order pango listed the families; AIndex is an index
+        of FontList (sorted, and filtered for a named family): find by name }
       StylesList.Clear;
-      for i := High(Faces[AIndex].Faces) downto 0 do
-        StylesList.Add(Faces[AIndex].Faces[i]);
+      FaceIdx := -1;
+      for i := 0 to High(Faces) do
+        if Faces[i].FamilyName = S then
+        begin
+          FaceIdx := i;
+          break;
+        end;
+      if FaceIdx >= 0 then
+        for i := High(Faces[FaceIdx].Faces) downto 0 do
+          StylesList.Add(Faces[FaceIdx].Faces[i]);
 
       AStyle := '';
       Result := StylesList.Count;
@@ -2012,7 +2223,7 @@ begin
     APen.SetDashes(lpStyle, dwStyleCount);
   end;
 
-  APen.Color := TColor(lplb.lbColor);  // ColorToRGB() ?
+  APen.Color := ColorToRGB(TColor(lplb.lbColor));
   APen.LogPen.lopnColor := lplb.lbColor;
   APen.LogPen.lopnStyle := (dwPenStyle and PS_STYLE_MASK) or (dwPenStyle and PS_JOIN_MASK) or (dwPenStyle and PS_ENDCAP_MASK);
   APen.LogPen.lopnWidth.X := dwWidth;
@@ -2115,6 +2326,8 @@ var
   TxtPt: TPoint;
   CurDx: PInteger;
   CurStr: PChar;
+  TxtSize: TSize;
+  TxtRect: TRect;
 
   function FindLineLen(p: PChar; Max: integer): integer;
   begin
@@ -2157,13 +2370,45 @@ begin
   if IsValidDC(DC)then
   begin
     cairo_save(DevCtx.pcr);
-    if Options and ETO_CLIPPED = ETO_CLIPPED then
+    { without a rectangle the two options mean nothing (qt5, gtk2: ignored) }
+    if (Rect <> nil) and (Options and ETO_CLIPPED = ETO_CLIPPED) then
     begin
       cairo_rectangle(DevCtx.pcr, Rect^.Left, Rect^.Top, Rect^.Right - Rect^.Left, Rect^.Bottom - Rect^.Top);
       cairo_clip(DevCtx.pcr);
     end;
-    if Options and ETO_OPAQUE = ETO_OPAQUE then
-      DevCtx.fillRect(Rect, HBRUSH(DevCtx.CurrentBrush));
+    if (Rect <> nil) and (Options and ETO_OPAQUE = ETO_OPAQUE) then
+      DevCtx.fillRectBkColor(Rect)
+    else
+    if (Rect = nil) and (Options and ETO_OPAQUE = ETO_OPAQUE) and (Str <> nil)
+    and (Count > 0) and (DevCtx.CurrentFont <> nil) then
+    begin
+      { no rectangle given: the one of the text (qt5, gtk2). Count bytes of
+        Str - it need not be zero terminated. }
+      DevCtx.CurrentFont.Layout^.set_text(Str, Count);
+      DevCtx.CurrentFont.Layout^.get_pixel_size(@TxtSize.cx, @TxtSize.cy);
+      if Dx <> nil then
+      begin
+        { the characters are placed by Dx, not by their own widths }
+        TxtSize.cx := 0;
+        CurStr := Str;
+        CurDx := Dx;
+        LineLen := Count;
+        while LineLen > 0 do
+        begin
+          Inc(TxtSize.cx, CurDx^);
+          Inc(CurDx);
+          TopY := UTF8CodepointSize(CurStr);
+          if TopY <= 0 then TopY := 1;
+          Inc(CurStr, TopY);
+          Dec(LineLen, TopY);
+        end;
+      end;
+      TxtRect.Left := X;
+      TxtRect.Top := Y;
+      TxtRect.Right := X + TxtSize.cx;
+      TxtRect.Bottom := Y + TxtSize.cy;
+      DevCtx.fillRectBkColor(@TxtRect);
+    end;
 
     LineLen := FindLineLen(Str,Count);
     TopY := Y;
@@ -2243,10 +2488,41 @@ var
     Result := (Mode and GRADIENT_FILL_RECT_V) = GRADIENT_FILL_RECT_V;
   end;
 
-  function FillTriMesh({%H-}Mesh: tagGradientTriangle): Boolean;
+  function FillTriMesh(Mesh: tagGradientTriangle): Boolean;
+  var
+    V: array[0..2] of tagTRIVERTEX;
+    Pattern: Pcairo_pattern_t;
+    k: Integer;
   begin
-    { Triangle gradient not implemented (same as GTK2/GTK3) }
-    Result := False;
+    Result := (Mesh.Vertex1 < Cardinal(NumVertices)) and (Mesh.Vertex2 < Cardinal(NumVertices))
+      and (Mesh.Vertex3 < Cardinal(NumVertices));
+    if not Result then Exit;
+    V[0] := Vertices[Mesh.Vertex1];
+    V[1] := Vertices[Mesh.Vertex2];
+    V[2] := Vertices[Mesh.Vertex3];
+    { a cairo mesh pattern with one three-sided patch: a colour at each corner }
+    Pattern := cairo_pattern_create_mesh;
+    cairo_mesh_pattern_begin_patch(Pattern);
+    cairo_mesh_pattern_move_to(Pattern, V[0].x, V[0].y);
+    cairo_mesh_pattern_line_to(Pattern, V[1].x, V[1].y);
+    cairo_mesh_pattern_line_to(Pattern, V[2].x, V[2].y);
+    for k := 0 to 2 do
+      cairo_mesh_pattern_set_corner_color_rgb(Pattern, k,
+        V[k].Red / 65535.0, V[k].Green / 65535.0, V[k].Blue / 65535.0);
+    cairo_mesh_pattern_end_patch(Pattern);
+    cairo_save(Ctx.pcr);
+    try
+      cairo_set_source(Ctx.pcr, Pattern);
+      cairo_new_path(Ctx.pcr);
+      cairo_move_to(Ctx.pcr, V[0].x, V[0].y);
+      cairo_line_to(Ctx.pcr, V[1].x, V[1].y);
+      cairo_line_to(Ctx.pcr, V[2].x, V[2].y);
+      cairo_close_path(Ctx.pcr);
+      cairo_fill(Ctx.pcr);
+    finally
+      cairo_restore(Ctx.pcr);
+    end;
+    cairo_pattern_destroy(Pattern);
   end;
 
   function FillRectMesh(Mesh: tagGradientRect): Boolean;
@@ -2328,6 +2604,13 @@ begin
   if not Result then Exit;
 
   Result := False;
+  { nothing is drawn when one of the triangles names a vertex that is not there }
+  if DoFillTriangle then
+    for I := 0 to NumMeshes - 1 do
+      with PGradientTriangle(Meshes)[I] do
+        if (Vertex1 >= Cardinal(NumVertices)) or (Vertex2 >= Cardinal(NumVertices))
+        or (Vertex3 >= Cardinal(NumVertices)) then
+          Exit;
   for I := 0 to NumMeshes - 1 do
   begin
     if DoFillTriangle then
@@ -2345,14 +2628,14 @@ begin
 end;
 
 function TGtk4WidgetSet.FillRgn(DC: HDC; RegionHnd: HRGN; hbr: HBRUSH): Bool;
-var
-  R: TRect;
 begin
   Result := False;
-  if IsValidDC(DC) and IsValidGDIObject(RegionHnd) then
+  { the region's own shape, with the brush given; without a brush it fails
+    (gtk2, Windows) }
+  if IsValidDC(DC) and IsValidGDIObject(RegionHnd) and (hbr <> 0)
+  and IsValidGDIObject(hbr) and (TObject(hbr) is TGtk4Brush) then
   begin
-    R := TGtk4Region(RegionHnd).GetExtents;
-    TGtk4DeviceContext(DC).fillRect(R.Left, R.Top, R.Right - R.Left, R.Bottom - R.Top);
+    TGtk4DeviceContext(DC).fillRegion(TGtk4Region(RegionHnd).Handle, hbr);
     Result := True;
   end;
 end;
@@ -2376,10 +2659,9 @@ begin
     Exit;
 
   case Style of
-    bvNone:
-      Exit;
-    bvSpace:
+    bvNone, bvSpace:
       begin
+        { nothing is drawn, the rectangle shrinks all the same (qt5, gtk2) }
         InflateRect(ARect, -FrameWidth, -FrameWidth);
         Exit;
       end;
@@ -2460,19 +2742,30 @@ end;
 
 function TGtk4WidgetSet.GetActiveWindow: HWND;
 var
-  AGtkWin: PGtkWindow;
+  AWidget: PGtkWidget;
+  AForm: TCustomForm;
   Hndl: HWND;
   i: Integer;
 begin
-  { GTK4: gdk_screen_get_active_window removed; iterate forms to find active }
+  { GTK4: gdk_screen_get_active_window removed; iterate forms to find active.
+    Screen.CustomForms also holds the windows that are TCustomForm but not
+    TForm (Screen.Forms leaves those out). A form embedded in another
+    control has no GtkWindow of its own. }
   Result := 0;
-  for i := 0 to Screen.FormCount - 1 do
+  for i := 0 to Screen.CustomFormCount - 1 do
   begin
-    if Screen.Forms[i].HandleAllocated then
+    AForm := Screen.CustomForms[i];
+    if AForm.HandleAllocated then
     begin
-      Hndl := Screen.Forms[i].Handle;
-      AGtkWin := PGtkWindow(TGtk4Window(Hndl).Widget);
-      if AGtkWin^.is_active then
+      Hndl := AForm.Handle;
+      { IsValidHandle reads FWidget; the Widget getter would create the
+        native widget again when it has been destroyed. Hint windows never
+        count as the active window. }
+      if (not TGtk4Widget(Hndl).IsValidHandle)
+      or (wtHintWindow in TGtk4Widget(Hndl).WidgetType) then
+        continue;
+      AWidget := TGtk4Widget(Hndl).Widget;
+      if Gtk4IsGtkWindow(PGObject(AWidget)) and PGtkWindow(AWidget)^.is_active then
       begin
         Result := Hndl;
         break;
@@ -2506,7 +2799,7 @@ function TGtk4WidgetSet.GetBkColor(DC: HDC): TColorRef;
 begin
   Result := 0;
   if IsValidDC(DC) then
-    Result := TGtk4DeviceContext(DC).CurrentBrush.Color;
+    Result := TGtk4DeviceContext(DC).GetBkColor;
 end;
 
 function TGtk4WidgetSet.GetCapture: HWND;
@@ -2695,7 +2988,22 @@ begin
   ADevice := gdk_seat_get_pointer(ASeat);
   if ADevice = nil then exit;
 
+  wx := 0;
+  wy := 0;
   ASurface := gdk4_device_get_surface_at_position(ADevice, @wx, @wy);
+  if ASurface = nil then
+  begin
+    { The pointer is over no window of this application: GDK has no
+      position for it then. Ask the X server (qt5 and gtk2 give the screen
+      position wherever the pointer is). }
+    if Gtk4X11QueryPointer(WinX, WinY) then
+    begin
+      lpPoint.X := WinX;
+      lpPoint.Y := WinY;
+      Result := True;
+    end;
+    Exit;
+  end;
   if ASurface <> nil then
   begin
     NativeW := gtk4_native_get_for_surface(ASurface);
@@ -2794,7 +3102,9 @@ begin
 
     HORZRES : { Horizontal width in pixels }
     begin
-      if IsValidDC(DC) then
+      { the screen DC (GetDC(0)) has no surface of that size: the screen }
+      if IsValidDC(DC) and (TGtk4DeviceContext(DC) <> Gtk4ScreenContext)
+      and (TGtk4DeviceContext(DC) <> Gtk4DefaultContext) then
       begin
         Result := TGtk4DeviceContext(DC).getDeviceSize.X;
       end else
@@ -2803,7 +3113,8 @@ begin
 
     VERTRES : { Vertical height in pixels }
     begin
-      if IsValidDC(DC) then
+      if IsValidDC(DC) and (TGtk4DeviceContext(DC) <> Gtk4ScreenContext)
+      and (TGtk4DeviceContext(DC) <> Gtk4DefaultContext) then
       begin
         Result := TGtk4DeviceContext(DC).getDeviceSize.Y;
       end else
@@ -2811,12 +3122,13 @@ begin
     end;
 
     HORZSIZE : { Horizontal size in millimeters }
-      Result := LazUtilities.RoundToInt((GetDeviceCaps(DC, HORZRES) * 100) /
-                    (GetDeviceCaps(DC, LOGPIXELSX) * 25.4));
+      { pixels / (pixels per inch) * 25.4. HORZRES counts application pixels,
+        96 to the inch whatever the scale of the monitor (LOGPIXELSX has that
+        scale in it). }
+      Result := LazUtilities.RoundToInt((GetDeviceCaps(DC, HORZRES) * 25.4) / 96);
 
     VERTSIZE : { Vertical size in millimeters }
-      Result := LazUtilities.RoundToInt((GetDeviceCaps(DC, VERTRES) * 100) /
-                    (GetDeviceCaps(DC, LOGPIXELSY) * 25.4));
+      Result := LazUtilities.RoundToInt((GetDeviceCaps(DC, VERTRES) * 25.4) / 96);
 
     BITSPIXEL:
     begin
@@ -2829,24 +3141,13 @@ begin
     SIZEPALETTE: Result := 256; { GTK4: gdk_window_get_visual removed; hardcode 256 }
 
     LOGPIXELSX, LOGPIXELSY : { Logical pixels per inch in X and Y }
-    begin
-      { Use gdk_monitor_get_scale_factor for real DPI }
-      Result := 96;
-      ADisplay := gdk_display_get_default;
-      if ADisplay <> nil then
-      begin
-        AMonitors := gtk4_display_get_monitors(ADisplay);
-        if (AMonitors <> nil) and (g_list_model_get_n_items(AMonitors) > 0) then
-        begin
-          AMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, 0));
-          if AMonitor <> nil then
-          begin
-            Result := 96 * gdk_monitor_get_scale_factor(AMonitor);
-            g_object_unref(AMonitor);
-          end;
-        end;
-      end;
-    end;
+      { What GTK lays text out with (the text scaling of the desktop is in
+        it). Not times the scale factor of the monitor: the LCL counts in
+        application pixels, and GDK scales those as a whole - with the
+        factor in here every font and every scaled form came out doubled
+        once more on a HiDPI monitor (qt5 reports its logical DPI the same
+        way). }
+      Result := Gtk4ScreenDPI;
 
     NUMCOLORS: Result := 0;  { > 8bpp, return 0 per Windows convention }
   end;
@@ -2955,10 +3256,9 @@ begin
   AGdkMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, AIdx));
   if AGdkMonitor = nil then Exit;
   try
-    { GTK4 scale factor is integer (1 = 96 DPI, 2 = 192 DPI for HiDPI) }
-    AScale := gdk_monitor_get_scale_factor(AGdkMonitor);
-    dpiX := UINT(96 * AScale);
-    dpiY := UINT(96 * AScale);
+    { as GetDeviceCaps(LOGPIXELSX): application pixels, no monitor scale }
+    dpiX := UINT(Gtk4ScreenDPI);
+    dpiY := dpiX;
   finally
     g_object_unref(AGdkMonitor);
   end;
@@ -3097,20 +3397,23 @@ begin
     exit;
   AModifiers := TGdkModifierType(gtk4_device_get_modifier_state(AKeyboard));
   case nVirtKey of
+    { Mouse buttons: gdk_device_get_modifier_state of the keyboard has no
+      button bits; the state comes from the pointer events
+      (Gtk4PointerButtonHeld). GDK button 2 is the middle button, 3 the right one. }
     VK_LBUTTON:
-      if GDK_BUTTON1_MASK in AModifiers  then
+      if Gtk4PointerButtonHeld(1) then
         Result := Result or StateDown;
     VK_RBUTTON:
-      if GDK_BUTTON2_MASK in AModifiers  then
+      if Gtk4PointerButtonHeld(3) then
         Result := Result or StateDown;
     VK_MBUTTON:
-      if GDK_BUTTON3_MASK in AModifiers  then
+      if Gtk4PointerButtonHeld(2) then
         Result := Result or StateDown;
-    VK_XBUTTON1:
-      if GDK_BUTTON4_MASK in AModifiers  then
+    VK_XBUTTON1:   { back: GDK button 8 on X11 and on Wayland (4..7 are the scroll buttons) }
+      if Gtk4PointerButtonHeld(8) then
         Result := Result or StateDown;
-    VK_XBUTTON2:
-      if GDK_BUTTON5_MASK in AModifiers  then
+    VK_XBUTTON2:   { forward }
+      if Gtk4PointerButtonHeld(9) then
         Result := Result or StateDown;
     VK_MENU:
       if GDK_MOD1_MASK in AModifiers  then
@@ -3121,8 +3424,8 @@ begin
     VK_CONTROL:
       if GDK_CONTROL_MASK in AModifiers  then
         Result := Result or StateDown;
-    VK_LWIN, VK_RWIN:
-      if GDK_META_MASK in AModifiers  then
+    VK_LWIN, VK_RWIN:   { the Windows key is Super; the X11 keymap state has it as the real modifier Mod4 }
+      if (GDK_SUPER_MASK in AModifiers) or (GDK_MOD4_MASK in AModifiers) then
         Result := Result or StateDown;
     VK_CAPITAL:
       if GDK_LOCK_MASK in AModifiers then
@@ -3202,12 +3505,23 @@ begin
     lpmi^.rcMonitor := Bounds(0, 0, GetSystemMetrics(SM_CXSCREEN),
                                      GetSystemMetrics(SM_CYSCREEN));
   end;
-  { GTK4: gdk_monitor_get_workarea removed (deprecated 4.10, gone 4.12).
-    Fall back to full monitor geometry. }
+  { GTK4 has no gdk_monitor_get_workarea; the X11 backend still knows it
+    (_NET_WORKAREA, which is one rectangle for the whole screen: GDK gives
+    its intersection with the monitor). Elsewhere: the monitor. }
   lpmi^.rcWork := lpmi^.rcMonitor;
+  if AGotGeometry and (AIdx < ACount) then
+  begin
+    AGdkMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, AIdx));
+    if AGdkMonitor <> nil then
+    begin
+      if Gtk4X11MonitorWorkarea(AGdkMonitor, AGeometry) then
+        lpmi^.rcWork := Bounds(AGeometry.x, AGeometry.y, AGeometry.width, AGeometry.height);
+      g_object_unref(AGdkMonitor);
+    end;
+  end;
   { GTK4: gdk_monitor_is_primary removed (no primary concept in Wayland).
     Treat first monitor (index 0) as primary. }
-  if AIdx = 0 then
+  if AIdx = Gtk4PrimaryMonitorIndex then
     lpmi^.dwFlags := MONITORINFOF_PRIMARY
   else
     lpmi^.dwFlags := 0;
@@ -3285,20 +3599,33 @@ function TGtk4WidgetSet.GetScrollBarSize(Handle: HWND; BarKind: Integer
 var
   BarWidget: PGtkWidget;
   Scrolled: PGtkScrolledWindow;
+  Vertical: Boolean;
+  AMin, ANat: gint;
 begin
   Result := 0;
   if not IsValidHandle(Handle) then
     exit;
   BarWidget := nil;
+  { The vertical bar is asked for with SB_VERT, SM_CXVSCROLL (its width,
+    what TControlScrollBar.GetSize passes) or SM_CYVSCROLL; everything else
+    means the horizontal bar (qt5). The result is the bar's thickness. }
+  Vertical := (BarKind = SB_VERT) or (BarKind = SM_CXVSCROLL) or (BarKind = SM_CYVSCROLL);
   if wtScrollbar in TGtk4Widget(Handle).WidgetType then
-    BarWidget := TGtk4Widget(Handle).Widget
-  else
+  begin
+    if TGtk4Widget(Handle).IsValidHandle then
+      BarWidget := TGtk4Widget(Handle).Widget;
+    if (BarWidget <> nil)
+    and g_type_check_instance_is_a(PGTypeInstance(BarWidget), gtk_orientable_get_type) then
+      Vertical := PGtkOrientable(BarWidget)^.get_orientation = GTK_ORIENTATION_VERTICAL
+    else
+      BarWidget := nil;
+  end else
   if wtScrollingWin in TGtk4Widget(Handle).WidgetType then
   begin
     Scrolled := TGtk4ScrollableWin(Handle).GetScrolledWindow;
     if Scrolled <> nil then
     begin
-      if BarKind = SM_CYVSCROLL then
+      if Vertical then
         BarWidget := Scrolled^.get_vscrollbar
       else
         BarWidget := Scrolled^.get_hscrollbar;
@@ -3306,10 +3633,24 @@ begin
   end;
   if BarWidget <> nil then
   begin
-    if BarKind = SM_CYVSCROLL then
+    if Vertical then
       Result := BarWidget^.get_allocated_width
     else
       Result := BarWidget^.get_allocated_height;
+    { A bar that is not shown has no allocation (1 px) or a stale one:
+      report the size it would take, like qt5's sizeHint for an unmapped
+      bar. }
+    if (Result <= 1) or not BarWidget^.get_mapped then
+    begin
+      AMin := 0;
+      ANat := 0;
+      if Vertical then
+        gtk_widget_measure(BarWidget, GTK_ORIENTATION_HORIZONTAL, -1, @AMin, @ANat, nil, nil)
+      else
+        gtk_widget_measure(BarWidget, GTK_ORIENTATION_VERTICAL, -1, @AMin, @ANat, nil, nil);
+      if AMin > 0 then
+        Result := AMin;
+    end;
   end;
 end;
 
@@ -3319,6 +3660,7 @@ var
   AWidget: TGtk4Widget;
   AScrollBar: PGtkScrollbar;
   ABarWidget: PGtkWidget;
+  APolicy: TGtkPolicyType;
 begin
   Result := False;
   if not IsValidHandle(Handle) then
@@ -3344,13 +3686,35 @@ begin
       if AScrollBar <> nil then
       begin
         ABarWidget := PGtkWidget(AScrollBar);
+        { GtkScrolledWindow keeps both bars for good and shows one by its
+          child-visible flag ('visible' stays set), at its next allocation.
+          The flag is the test of the client rectangle too, so the two agree
+          at any moment (TControlScrollBar.ClientSizeWithBar/WithoutBar add
+          the two up). One exception: a bar the LCL has just switched on
+          (ShowScrollBar: policy ALWAYS) counts as visible before that
+          allocation, or ScrollInView right after it does nothing (measured;
+          the answer was "always visible" before). }
         if Gtk4IsWidget(ABarWidget) and (not ABarWidget^.in_destruction) then
-          { Do not query gtk_widget_get_visible on volatile scroll widgets.
-            Presence of a live scrollbar widget is enough for WinAPI-style checks. }
-          Result := True;
+        begin
+          if SBStyle = SB_Horz then
+            APolicy := TGtk4ScrollableWin(Handle).HScrollBarPolicy
+          else
+            APolicy := TGtk4ScrollableWin(Handle).VScrollBarPolicy;
+          Result := (APolicy = GTK_POLICY_ALWAYS)
+            or (ABarWidget^.get_visible and ABarWidget^.get_child_visible);
+        end;
       end;
     end;
   end;
+end;
+
+{ A form being designed keeps its scroll bars off, as every form did before
+  forms got them: the LCL does not follow a scroll bar at design time
+  (TControlScrollBar.ScrollHandler). }
+function Gtk4FormBarsOff(AWidget: TGtk4Widget): Boolean;
+begin
+  Result := (wtWindow in AWidget.WidgetType) and (AWidget.LCLObject <> nil)
+    and (csDesigning in AWidget.LCLObject.ComponentState);
 end;
 
 function TGtk4WidgetSet.GetScrollInfo(Handle: HWND; SBStyle: Integer;
@@ -3429,6 +3793,28 @@ begin
   begin
     ScrollInfo.nTrackPos := Round(Adjustment^.Value);
   end;
+
+  { range and page as SetScrollInfo was given them (see there) }
+  if Assigned(AScrollWin) and (SBStyle in [SB_HORZ, SB_VERT])
+  and not Gtk4FormBarsOff(AWidget) then
+    with TGtk4ScrollableWin(Handle) do
+    begin
+      { a scroll box: the same whole pixel Gtk4ScrollAdjChangedCB reported }
+      if AWidget.LCLObject is TScrollingWinControl then
+      begin
+        if (ScrollInfo.fMask and SIF_POS) <> 0 then
+          ScrollInfo.nPos := Trunc(Adjustment^.Value);
+        if (ScrollInfo.fMask and SIF_TRACKPOS) <> 0 then
+          ScrollInfo.nTrackPos := Trunc(Adjustment^.Value);
+      end;
+      if ((ScrollInfo.fMask and SIF_RANGE) <> 0) and SIHasRange[SBStyle = SB_VERT] then
+      begin
+        ScrollInfo.nMin := SIMin[SBStyle = SB_VERT];
+        ScrollInfo.nMax := SIMax[SBStyle = SB_VERT];
+      end;
+      if ((ScrollInfo.fMask and SIF_PAGE) <> 0) and SIHasPage[SBStyle = SB_VERT] then
+        ScrollInfo.nPage := SIPage[SBStyle = SB_VERT];
+    end;
 
   Result := True;
 end;
@@ -3529,6 +3915,7 @@ var
   AMonitors: PGListModel;
   AMonitor: PGdkMonitor;
   AGeom: TGdkRectangle;
+  AWork: TRect;
 const
   // Keep desktop metrics in sane range to avoid layout arithmetic overflow.
   MAX_REASONABLE_MONITOR = 32768;
@@ -3543,7 +3930,9 @@ const
       AMonitors := gtk4_display_get_monitors(ADisplay);
       if (AMonitors <> nil) and (g_list_model_get_n_items(AMonitors) > 0) then
       begin
-        AMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, 0));
+        AMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, Gtk4PrimaryMonitorIndex));
+        if AMonitor = nil then
+          AMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, 0));
         if AMonitor <> nil then
         begin
           AGeom.x := 0; AGeom.y := 0;
@@ -3633,6 +4022,27 @@ begin
       end;
 
     SM_CXMAXIMIZED,
+    SM_CYMAXIMIZED:
+      begin
+        { a maximized window fills the work area (qt5 and gtk2 the same) }
+        AWork := Rect(0, 0, 0, 0);
+        if SystemParametersInfo(SPI_GETWORKAREA, 0, @AWork, 0)
+        and (AWork.Right > AWork.Left) and (AWork.Bottom > AWork.Top) then
+        begin
+          if nIndex = SM_CXMAXIMIZED then
+            Result := AWork.Right - AWork.Left
+          else
+            Result := AWork.Bottom - AWork.Top;
+        end
+        else
+        begin
+          GetPrimaryMonitorGeometry;
+          if nIndex = SM_CXMAXIMIZED then
+            Result := AGeom.width
+          else
+            Result := AGeom.height;
+        end;
+      end;
     SM_CXFULLSCREEN,
     SM_CXSCREEN,
     SM_CXVIRTUALSCREEN:
@@ -3640,7 +4050,6 @@ begin
         GetPrimaryMonitorGeometry;
         Result := AGeom.width;
       end;
-    SM_CYMAXIMIZED,
     SM_CYFULLSCREEN,
     SM_CYSCREEN,
     SM_CYVIRTUALSCREEN:
@@ -3752,6 +4161,18 @@ begin
     TM.tmBreakChar := '?';
 
     TM.tmItalic := Ord(AFont.Handle^.get_style = PANGO_STYLE_ITALIC);
+    TM.tmUnderlined := Ord(AFont.LogFont.lfUnderline <> 0);
+    TM.tmStruckOut := Ord(AFont.LogFont.lfStrikeOut <> 0);
+    { TMPF_FIXED_PITCH is set for a VARIABLE pitch font (as in qt5). 'M' and
+      'i' equally wide: fixed pitch, the test FontIsMonoSpace uses. }
+    pango_layout_set_text(AFont.Layout, 'M', 1);
+    pango_layout_get_pixel_size(AFont.Layout, @aRect.width, @aRect.height);
+    pango_layout_set_text(AFont.Layout, 'i', 1);
+    pango_layout_get_pixel_size(AFont.Layout, @aRect.x, @aRect.y);
+    if aRect.width = aRect.x then
+      TM.tmPitchAndFamily := TRUETYPE_FONTTYPE
+    else
+      TM.tmPitchAndFamily := FIXED_PITCH or TRUETYPE_FONTTYPE;
     pango_font_metrics_unref(APangoMetrics);
 
     { Cache the metrics on the font object }
@@ -3847,6 +4268,11 @@ begin
     //                                       [OrigX, OrigY, Trunc(dx), Trunc(dy)]));
     P^.X := OrigX-Trunc(dx);
     P^.Y := OrigY-Trunc(dy);
+    { with the scale of a map mode the translation is in device units }
+    if (Matrix.xx <> 0) and (Matrix.xx <> 1) then
+      P^.X := Round((OrigX - dx) / Matrix.xx);
+    if (Matrix.yy <> 0) and (Matrix.yy <> 1) then
+      P^.Y := Round((OrigY - dy) / Matrix.yy);
   end;
   Result := 1;
 end;
@@ -3855,19 +4281,65 @@ function TGtk4WidgetSet.GetWindowRect(Handle: hwnd; var ARect: TRect): Integer;
 var
   Allocation: TGtkAllocation;
   AWidget: PGtkWidget;
+  ACtl: TGtk4Widget;
+  P: TPoint;
+  WinX, WinY, FL, FR, FT, FB: LongInt;
+  SurfX, SurfY: double;
+  ABox: graphene_rect_t;
 begin
+  { The rectangle of the window on the screen (the LCL takes the origin of
+    a control from it - TWinControl.GetControlOrigin - and the size of a
+    form with its frame when it centres one). It used to be the allocation,
+    which is relative to the parent. }
   Result := 0;
   if IsValidHandle(Handle) then
   begin
-    AWidget := TGtk4Widget(Handle).Widget;
+    ACtl := TGtk4Widget(Handle);
+    AWidget := ACtl.Widget;
     if AWidget = nil then
       Exit;
     AWidget^.get_allocation(@Allocation);
     ARect := Bounds(Allocation.x, Allocation.y, Allocation.width, Allocation.height);
-    if (Allocation.width <= 0) or (Allocation.height <= 0) then
-      ARect := Bounds(TGtk4Widget(Handle).LCLObject.Left, TGtk4Widget(Handle).LCLObject.Top,
-        TGtk4Widget(Handle).LCLObject.Width, TGtk4Widget(Handle).LCLObject.Height);
+    if ((Allocation.width <= 0) or (Allocation.height <= 0)) and (ACtl.LCLObject <> nil) then
+    begin
+      ARect := Bounds(ACtl.LCLObject.Left, ACtl.LCLObject.Top,
+        ACtl.LCLObject.Width, ACtl.LCLObject.Height);
+      Allocation.width := ACtl.LCLObject.Width;
+      Allocation.height := ACtl.LCLObject.Height;
+    end;
     Result := 1;
+    if Gtk4IsGtkWindow(PGObject(AWidget)) and (gtk_widget_get_parent(AWidget) = nil) then
+    begin
+      { A form: the origin of its window and the size with the frame of the
+        window manager (gtk2 and qt5 give the same). Not on the screen yet,
+        or no X11: the bounds the LCL has. }
+      if ACtl.LCLObject <> nil then
+        ARect := ACtl.LCLObject.BoundsRect;
+      if AWidget^.get_mapped and Gtk4X11GetWindowOrigin(AWidget, WinX, WinY) then
+      begin
+        SurfX := 0;
+        SurfY := 0;
+        gtk4_native_get_surface_transform(AWidget, @SurfX, @SurfY);
+        Gtk4X11GetFrameExtents(AWidget, FL, FR, FT, FB);
+        ARect := Bounds(WinX + Round(SurfX), WinY + Round(SurfY),
+          Allocation.width + FL + FR, Allocation.height + FT + FB);
+      end;
+    end
+    else
+    begin
+      { A control: where its border box is on the screen. }
+      if AWidget^.get_mapped and ACtl.BoxOriginToScreen(P) then
+      begin
+        { the size of the same box (the allocation has the CSS margin in it) }
+        ABox.size.width := 0;
+        ABox.size.height := 0;
+        if gtk4_widget_compute_bounds(AWidget, AWidget, @ABox)
+        and (ABox.size.width >= 1) and (ABox.size.height >= 1) then
+          ARect := Bounds(P.X, P.Y, Round(ABox.size.width), Round(ABox.size.height))
+        else
+          ARect := Bounds(P.X, P.Y, Allocation.width, Allocation.height);
+      end;
+    end;
   end;
 end;
 
@@ -3907,9 +4379,32 @@ begin
         from computing a wrong adjusted client rect. }
       if TGtk4Widget(Handle) is TGtk4Window then
       begin
-        PGtkWindow(aWidget)^.get_default_size(@W, @H);
+        { the place of a maximized window is being reported: the default
+          size below is the size it goes back to, and TWinControl.WMMove
+          would give it to the form. The size stays as the form has it. }
+        if TGtk4Window(Handle).MovePlaceOnly
+        and (TGtk4Widget(Handle).LCLObject <> nil) then
+        begin
+          Width := TGtk4Widget(Handle).LCLObject.Width;
+          Height := TGtk4Widget(Handle).LCLObject.Height;
+          Result := True;
+          Exit;
+        end;
+        W := 0;
+        H := 0;
+        { not a form inside another control: that is no GtkWindow }
+        if Gtk4IsGtkWindow(aWidget) then
+          PGtkWindow(aWidget)^.get_default_size(@W, @H);
         if (W > 0) and (H > 0) then
         begin
+          { The height of a form is that of its client area (see
+            TGtk4Window.SetBounds); the default size has the menu bar on
+            top. TWinControl.WMMove takes the height from here when the
+            window manager moves the window: a form with a menu became
+            higher by the bar (qt5 gives the client size here too). }
+          Dec(H, TGtk4Window(Handle).GetNonClientOverhead);
+          if H < 0 then
+            H := 0;
           Width := W;
           Height := H;
           Result := True;
@@ -4137,7 +4632,9 @@ begin
   if AMonitors = nil then Exit;
   n := g_list_model_get_n_items(AMonitors);
   if n = 0 then Exit;
-  APrimary := 0; { GTK4: no primary concept; treat index 0 as primary }
+  APrimary := Gtk4PrimaryMonitorIndex; { X11 knows one; elsewhere the first }
+  if APrimary >= n then
+    APrimary := 0;
   for i := 0 to n - 1 do
   begin
     AMonitor := PGdkMonitor(g_list_model_get_item(AMonitors, i));
@@ -4445,25 +4942,41 @@ end;
 
 function TGtk4WidgetSet.RectVisible(dc: hdc; const ARect: TRect): Boolean;
 var
-  ACairoRegion: Pcairo_region_t;
-  ACairoRect: Tcairo_rectangle_int_t;
+  cr: Pcairo_t;
+  RectList: Pcairo_rectangle_list_t;
+  i: Integer;
+  x1, y1, x2, y2: Double;
 begin
   Result := False;
   if not IsValidDC(DC) then
     exit;
-  { GTK4: gdk_window_get_visible_region/gdk_get_default_root_window removed;
-    assume visible if widget parent exists, otherwise always visible }
-  ACairoRect.x := ARect.Left;
-  ACairoRect.y := ARect.Top;
-  ACairoRect.width := ARect.Right - ARect.Left;
-  ACairoRect.height := ARect.Bottom - ARect.Top;
-  if (TGtk4DeviceContext(DC).Parent <> nil) then
+  if (ARect.Left >= ARect.Right) or (ARect.Top >= ARect.Bottom) then
+    exit;
+  cr := TGtk4DeviceContext(DC).pcr;
+  if cr = nil then
+    exit;
+  { any part of ARect inside the clip (both in logical coordinates) }
+  RectList := cairo_copy_clip_rectangle_list(cr);
+  if (RectList <> nil) and (RectList^.status = CAIRO_STATUS_SUCCESS) then
   begin
-    ACairoRegion := cairo_region_create_rectangle(@ACairoRect);
-    Result := cairo_region_contains_rectangle(ACairoRegion, @ACairoRect) <> CAIRO_REGION_OVERLAP_OUT;
-    cairo_region_destroy(ACairoRegion);
-  end else
-    Result := True;
+    for i := 0 to RectList^.num_rectangles - 1 do
+      with RectList^.rectangles[i] do
+        if (x < ARect.Right) and (x + width > ARect.Left) and
+           (y < ARect.Bottom) and (y + height > ARect.Top) then
+        begin
+          Result := True;
+          break;
+        end;
+  end
+  else
+  begin
+    { a clip cairo cannot give as rectangles: its bounding box }
+    cairo_clip_extents(cr, @x1, @y1, @x2, @y2);
+    Result := (x1 < ARect.Right) and (x2 > ARect.Left) and
+              (y1 < ARect.Bottom) and (y2 > ARect.Top);
+  end;
+  if RectList <> nil then
+    cairo_rectangle_list_destroy(RectList);
 end;
 
 function TGtk4WidgetSet.RedrawWindow(Handle: HWND; lprcUpdate: PRect;
@@ -4492,7 +5005,7 @@ begin
   if (flags and RDW_UPDATENOW) <> 0 then
   begin
     { Force pending draws to be processed }
-    while g_main_context_iteration(g_main_context_default, False) do ;
+    Gtk4DrainMainContext(10000);
   end;
 
   { RDW_ALLCHILDREN: invalidate all child widgets }
@@ -4589,13 +5102,16 @@ begin
   else
     Target := SavedDC - 1;
 
-  if Target < 0 then
-    Target := 0;
+  { not a saved level (0, or outside the stack): fails and restores nothing
+    (qt5, Windows) }
+  if (SavedDC = 0) or (Target < 0) or (Target >= Ctx.SaveDCCount) then
+    Exit;
 
   { Pop cairo state stack down to the target level }
   while Ctx.SaveDCCount > Target do
   begin
     cairo_restore(Ctx.pcr);
+    Ctx.RestoreState;
     Ctx.SaveDCCount := Ctx.SaveDCCount - 1;
   end;
   Result := True;
@@ -4619,6 +5135,7 @@ begin
     Exit;
   Ctx := TGtk4DeviceContext(DC);
   cairo_save(Ctx.pcr);
+  Ctx.SaveState;
   Ctx.SaveDCCount := Ctx.SaveDCCount + 1;
   Result := Ctx.SaveDCCount;
 end;
@@ -4633,6 +5150,14 @@ begin
     exit;
 
   Result := TGtk4Widget(Handle).ScreenToClient(P);
+  { the inverse of what ClientToScreen does for a scrolling control }
+  if (Result = 0) and (TGtk4Widget(Handle).LCLObject is TScrollingWinControl) then
+    with TScrollingWinControl(TGtk4Widget(Handle).LCLObject) do
+      if (HorzScrollBar <> nil) and (VertScrollBar <> nil) then
+      begin
+        Inc(P.X, HorzScrollBar.Position);
+        Inc(P.Y, VertScrollBar.Position);
+      end;
 end;
 
 function TGtk4WidgetSet.ScrollWindowEx(hWnd: HWND; dx, dy: Integer; prcScroll,
@@ -4642,6 +5167,9 @@ var
   AW: PGtkWidget;
   Alloc: TGtkAllocation;
   ARect: TRect;
+  i: Integer;
+  AChild: TControl;
+  Kids: array of TControl;
 begin
   { GTK4: gdk_window_scroll/gdk_window_move_region removed.
     GTK4 uses compositing — invalidate the area for repaint. }
@@ -4670,6 +5198,28 @@ begin
       prcUpdate^ := Rect(ARect.Left, ARect.Top, ARect.Left + dx, ARect.Bottom)
     else
       prcUpdate^ := Rect(ARect.Right + dx, ARect.Top, ARect.Right, ARect.Bottom);
+  end;
+
+  { SW_SCROLLCHILDREN: child windows move with the content. There are no
+    pixels to move, so move the controls (qt5 scrolls the widget and the LCL
+    learns the new places from the move events; the result is the same). }
+  if ((flags and SW_SCROLLCHILDREN) <> 0) and (AWidget.LCLObject <> nil) then
+  begin
+    { the list first: SetBounds runs the application's OnChangeBounds, which
+      may add or remove controls, and none must be moved twice }
+    SetLength(Kids, AWidget.LCLObject.ControlCount);
+    for i := 0 to High(Kids) do
+      Kids[i] := AWidget.LCLObject.Controls[i];
+    for i := 0 to High(Kids) do
+    begin
+      if not IsValidHandle(hWnd) or (AWidget.LCLObject = nil) then Break;
+      AChild := Kids[i];
+      if AWidget.LCLObject.GetControlIndex(AChild) < 0 then Continue;
+      if (AChild is TWinControl) and TWinControl(AChild).HandleAllocated then
+        AChild.SetBounds(AChild.Left + dx, AChild.Top + dy, AChild.Width, AChild.Height);
+    end;
+    { a handler destroyed the scrolled control: nothing left to repaint }
+    if not IsValidHandle(hWnd) then Exit;
   end;
 
   { Invalidate the scrolled area for repaint }
@@ -4747,8 +5297,7 @@ begin
   Result := clNone;
   if not IsValidDC(DC) then
     exit;
-  Result := TGtk4DeviceContext(DC).CurrentBrush.Color;
-  TGtk4DeviceContext(DC).CurrentBrush.Color := TColor(ColorToRGB(TColor(Color)));
+  Result := TGtk4DeviceContext(DC).SetBkColor(TColorRef(ColorToRGB(TColor(Color))));
 end;
 
 function TGtk4WidgetSet.SetBkMode(DC: HDC; bkMode: Integer): Integer;
@@ -4893,7 +5442,9 @@ begin
       pFlush := TXFlush(GetProcAddress(hX11, 'XFlush'));
       if not Assigned(pWarp) or not Assigned(pRoot) then Exit;
 
-      pWarp(XDisplay, 0, pRoot(XDisplay), 0, 0, 0, 0, X, Y);
+      { X counts device pixels (GetCursorPos divides) }
+      pWarp(XDisplay, 0, pRoot(XDisplay), 0, 0, 0, 0,
+        X * Gtk4X11ScreenScale, Y * Gtk4X11ScreenScale);
       if Assigned(pFlush) then
         pFlush(XDisplay);
       Result := True;
@@ -4982,6 +5533,7 @@ begin
         GetDeviceCaps(DC, LOGPIXELSX),
         GetDeviceCaps(DC, LOGPIXELSY));
     end;
+    DevCtx.ApplyMapMode;
   end;
   Result := Integer(True);
 end;
@@ -5144,6 +5696,22 @@ begin
   AdjStepInc := Adjustment^.step_increment;
   AdjValue := Adjustment^.value;
 
+  { A call that gives only the page, or only the range, completes it with the
+    other half as the LCL last gave it - not with the adjustment's, which
+    holds the viewport's content size and height (see the conversion below). }
+  if (AScrollWin <> nil) and not Gtk4FormBarsOff(AWidget)
+    and not (wtScrollBar in AWidget.WidgetType) and (SBStyle in [SB_HORZ, SB_VERT]) then
+    with TGtk4ScrollableWin(Handle) do
+    begin
+      if SIHasRange[SBStyle = SB_VERT] then
+      begin
+        AdjLower := SIMin[SBStyle = SB_VERT];
+        AdjUpper := SIMax[SBStyle = SB_VERT];
+      end;
+      if SIHasPage[SBStyle = SB_VERT] then
+        AdjPageSize := SIPage[SBStyle = SB_VERT];
+    end;
+
   if (ScrollInfo.fMask and SIF_RANGE) <> 0 then
   begin
     if AdjLower <> gdouble(ScrollInfo.nMin) then
@@ -5184,6 +5752,26 @@ begin
     end;
   end;
 
+  { The conversion below (and GtkViewport afterwards) replaces upper and
+    page_size, so remember what was asked for: GetScrollInfo has to give the
+    same range and page back (a grid, VirtualTrees compute with them). }
+  if (AScrollWin <> nil) and not Gtk4FormBarsOff(AWidget)
+    and not (wtScrollBar in AWidget.WidgetType) and (SBStyle in [SB_HORZ, SB_VERT]) then
+    with TGtk4ScrollableWin(Handle) do
+    begin
+      if (ScrollInfo.fMask and SIF_RANGE) <> 0 then
+      begin
+        SIHasRange[SBStyle = SB_VERT] := True;
+        SIMin[SBStyle = SB_VERT] := ScrollInfo.nMin;
+        SIMax[SBStyle = SB_VERT] := ScrollInfo.nMax;
+      end;
+      if (ScrollInfo.fMask and SIF_PAGE) <> 0 then
+      begin
+        SIHasPage[SBStyle = SB_VERT] := True;
+        SIPage[SBStyle = SB_VERT] := Round(AdjPageSize);
+      end;
+    end;
+
   { For scrolling-win types with GtkViewport: convert LCL adjustment values
     (upper=nMax, page_size=nPage) to GtkViewport-compatible format
     (upper=ContentSize, page_size=ViewportH).  Both encode the same scroll
@@ -5191,7 +5779,7 @@ begin
     GtkViewport from overwriting our values during re-layout, which would
     trigger value-changed callbacks and cause scrollbar collapse on click. }
   ContentSize := -1;
-  if (AScrollWin <> nil) and not (wtWindow in AWidget.WidgetType)
+  if (AScrollWin <> nil) and not Gtk4FormBarsOff(AWidget)
     and not (wtScrollBar in AWidget.WidgetType) then
   begin
     AScrollWin^.get_allocation(@SwAlloc);
@@ -5199,11 +5787,12 @@ begin
     begin
       ViewportW := SwAlloc.width;
       ViewportH := SwAlloc.height;
+      { child-visible: see TGtk4CustomControl.getClientRect }
       sb := AScrollWin^.get_vscrollbar;
-      if (sb <> nil) and sb^.get_visible then
+      if (sb <> nil) and sb^.get_visible and sb^.get_child_visible then
         Dec(ViewportW, gtk_widget_get_allocated_width(sb));
       sb := AScrollWin^.get_hscrollbar;
-      if (sb <> nil) and sb^.get_visible then
+      if (sb <> nil) and sb^.get_visible and sb^.get_child_visible then
         Dec(ViewportH, gtk_widget_get_allocated_height(sb));
       if ViewportW < 1 then ViewportW := 1;
       if ViewportH < 1 then ViewportH := 1;
@@ -5289,7 +5878,7 @@ begin
         allocates the child at content size and computes correct adjustments.
         ContentSize is pre-computed above during viewport conversion.
         If not yet allocated (ContentSize=-1), use nMax as fallback. }
-      if not (wtWindow in AWidget.WidgetType) then
+      if not Gtk4FormBarsOff(AWidget) then
       begin
         ACenter := AWidget.GetContainerWidget;
         ACenter^.get_size_request(@OldW, @OldH);
@@ -5317,14 +5906,9 @@ begin
         end;
       end;
 
-      { For window-type widgets: keep POLICY_NEVER always.  GTK4 lacks
-        GtkLayout, so toggling NEVER/ALWAYS on the window ScrolledWindow
-        causes full widget-tree re-layout cascades (the viewport size
-        changes, triggering WMSize → LCL relayout → SetScrollInfo again
-        → oscillation).  Child scrolling widgets handle their own policy.
-        For non-window widgets: the scrollbar policy toggle is safe because
-        the parent window viewport clips their minimum. }
-      if not (wtWindow in AWidget.WidgetType) then
+      { A form switches its bars like a scroll box does; the client
+        rectangle of TGtk4Window counts them (Gtk4WindowSubtractScrollBars). }
+      if not Gtk4FormBarsOff(AWidget) then
       begin
         if SBStyle = SB_HORZ then
           TGtk4ScrollableWin(AWidget).HScrollBarPolicy := POLICY[IsScrollbarVis]
@@ -5389,6 +5973,7 @@ begin
       MM_ANISOTROPIC, MM_ISOTROPIC:
       begin
         DevCtx.ViewPortExt := Point(XExtent, YExtent);
+        DevCtx.ApplyMapMode;
         Result := True;
       end;
     end;
@@ -5425,6 +6010,7 @@ begin
       MM_ANISOTROPIC, MM_ISOTROPIC:
       begin
         DevCtx.WindowExt := Point(XExtent, YExtent);
+        DevCtx.ApplyMapMode;
         Result := True;
       end;
     end;
@@ -5475,11 +6061,17 @@ begin
   if IsValidDC(DC) then
   begin
     GetWindowOrgEx(dc, OldPoint);
+    { the exact inverse of GetWindowOrgEx (origin = fncOrigin - translation):
+      set the translation, do not add to it }
     cairo_get_matrix(TGtk4DeviceContext(DC).pcr, @Matrix);
-    cairo_matrix_translate(@Matrix,
-    	-NewX - TGtk4DeviceContext(DC).fncOrigin.x,
-        -NewY - TGtk4DeviceContext(DC).fncOrigin.Y);
-    cairo_transform(TGtk4DeviceContext(DC).pcr, @Matrix);
+    Matrix.x0 := TGtk4DeviceContext(DC).fncOrigin.X - NewX;
+    Matrix.y0 := TGtk4DeviceContext(DC).fncOrigin.Y - NewY;
+    { with the scale of a map mode (ApplyMapMode) the origin is in logical units }
+    if (Matrix.xx <> 0) and (Matrix.xx <> 1) then
+      Matrix.x0 := TGtk4DeviceContext(DC).fncOrigin.X - NewX * Matrix.xx;
+    if (Matrix.yy <> 0) and (Matrix.yy <> 1) then
+      Matrix.y0 := TGtk4DeviceContext(DC).fncOrigin.Y - NewY * Matrix.yy;
+    cairo_set_matrix(TGtk4DeviceContext(DC).pcr, @Matrix);
     Result := True;
 
   end;
@@ -5583,9 +6175,7 @@ begin
   begin
     if TGtk4ScrollableWin(Handle).GetScrolledWindow = nil then
       exit;
-    { For window-type widgets: skip policy changes entirely (same reason as
-      SetScrollInfo — prevents layout oscillation on the main window). }
-    if wtWindow in AWidget.WidgetType then
+    if Gtk4FormBarsOff(AWidget) then
       exit;
     { GTK4: Matching GTK2 — straight ALWAYS/NEVER.  When hiding, also reset
       set_size_request on the GtkFixed so NEVER does not propagate a large
@@ -5674,6 +6264,49 @@ var
   MaskSrc: PByte;
   MaskDst: PByte;
   M: Tcairo_matrix_t;
+  SelfCopy: Pcairo_surface_t;
+  SrcOrg: TPoint;
+  RopSnap: Pcairo_surface_t = nil;
+  RopSnapRect: TRect;
+
+  { The source surface: the pixel memory of a bitmap is in cairo byte order
+    (SetImage), so reading it as a GdkPixbuf swapped red and blue when one
+    bitmap was drawn on another. }
+  procedure DrawSrc(AOperator: Tcairo_operator_t);
+  begin
+    if AOperator <> CAIRO_OPERATOR_OVER then
+      cairo_set_operator(DestContext.pcr, AOperator);
+    if RopSnap <> nil then
+      DestContext.drawSurface(@ATargetRect, RopSnap, @RopSnapRect, nil, nil)
+    else
+      DestContext.drawSurface(@ATargetRect,
+        SrcContext.CairoSurface, @ASrcRect, nil, nil);
+    if AOperator <> CAIRO_OPERATOR_OVER then
+      cairo_set_operator(DestContext.pcr, CAIRO_OPERATOR_OVER);
+  end;
+
+  { The operations that invert the destination before the source is drawn:
+    copying inside one surface, the source is taken first. }
+  procedure SnapSource;
+  var
+    Org: TPoint;
+  begin
+    RopSnap := DestContext.CopyForSelfBlit(SrcContext.CairoSurface, ASrcRect, Org);
+    if RopSnap <> nil then
+      RopSnapRect := Bounds(Org.X, Org.Y, ASrcRect.Right - ASrcRect.Left, ASrcRect.Bottom - ASrcRect.Top);
+  end;
+
+  procedure InvertDest;
+  begin
+    cairo_save(DestContext.pcr);
+    cairo_set_source_rgb(DestContext.pcr, 1, 1, 1);
+    cairo_set_operator(DestContext.pcr, CAIRO_OPERATOR_DIFFERENCE);
+    cairo_new_path(DestContext.pcr);
+    cairo_rectangle(DestContext.pcr, X, Y, Width, Height);
+    cairo_fill(DestContext.pcr);
+    cairo_restore(DestContext.pcr);
+  end;
+
 begin
   Result := False;
   if not IsValidDC(DestDC) or not IsValidDC(SrcDC) then Exit;
@@ -5686,18 +6319,24 @@ begin
     MaskPixbuf := TGtk4Image(Mask).Handle;
     if MaskPixbuf <> nil then
     begin
+      SelfCopy := nil;
       cairo_save(DestContext.pcr);
       try
-        { Set source to the source image }
-        if DestContext.OwnsSurface and SrcContext.OwnsSurface then
-          gdk_cairo_set_source_pixbuf(DestContext.pcr,
-            SrcContext.CurrentImage.Handle, 0, 0)
+        { Set source to the source image (its cairo surface: read as a
+          GdkPixbuf, red and blue were swapped between two bitmaps); inside
+          one bitmap, a copy of the source rectangle }
+        SelfCopy := DestContext.CopyForSelfBlit(SrcContext.CairoSurface, ASrcRect, SrcOrg);
+        if SelfCopy <> nil then
+          cairo_set_source_surface(DestContext.pcr, SelfCopy, 0, 0)
         else
+        begin
           cairo_set_source_surface(DestContext.pcr,
             SrcContext.CairoSurface, 0, 0);
+          SrcOrg := ASrcRect.TopLeft;
+        end;
         { Set up source transformation for stretching }
         cairo_matrix_init_identity(@M);
-        cairo_matrix_translate(@M, ASrcRect.Left, ASrcRect.Top);
+        cairo_matrix_translate(@M, SrcOrg.X, SrcOrg.Y);
         if (Width <> 0) and (Height <> 0) then
           cairo_matrix_scale(@M,
             (ASrcRect.Right - ASrcRect.Left) / (ATargetRect.Right - ATargetRect.Left),
@@ -5744,6 +6383,8 @@ begin
         end;
       finally
         cairo_restore(DestContext.pcr);
+        if SelfCopy <> nil then
+          cairo_surface_destroy(SelfCopy);
       end;
       Result := True;
       Exit;
@@ -5772,20 +6413,61 @@ begin
         Result := True;
         Exit;
       end;
-    SRCINVERT:
-      cairo_set_operator(DestContext.pcr, CAIRO_OPERATOR_XOR);
-  end;
-
-  if DestContext.OwnsSurface and SrcContext.OwnsSurface then
-    DestContext.drawImage1(@ATargetRect,
-      PgdkPixbuf(SrcContext.CurrentImage.Handle), @ASrcRect, nil, nil)
+    { The raster operations cairo can do, or come close to. Inverting is
+      exact (difference with white). XOR, OR and AND are the cairo operators
+      difference, lighten and darken: the same as the bitwise operation where
+      a colour channel of either side is 0 or 255, an approximation between. }
+    DSTINVERT:
+      begin
+        InvertDest;
+        Result := True;
+        Exit;
+      end;
+    PATCOPY:
+      begin
+        DestContext.fillRect(X, Y, Width, Height);
+        Result := True;
+        Exit;
+      end;
+    PATINVERT:
+      begin
+        cairo_set_operator(DestContext.pcr, CAIRO_OPERATOR_DIFFERENCE);
+        DestContext.fillRect(X, Y, Width, Height);
+        cairo_set_operator(DestContext.pcr, CAIRO_OPERATOR_OVER);
+        Result := True;
+        Exit;
+      end;
+    SRCINVERT: DrawSrc(CAIRO_OPERATOR_DIFFERENCE);
+    SRCPAINT: DrawSrc(CAIRO_OPERATOR_LIGHTEN);
+    SRCAND: DrawSrc(CAIRO_OPERATOR_DARKEN);
+    NOTSRCCOPY:
+      begin
+        DrawSrc(CAIRO_OPERATOR_OVER);
+        InvertDest;
+      end;
+    SRCERASE:
+      begin
+        SnapSource;
+        InvertDest;
+        DrawSrc(CAIRO_OPERATOR_DARKEN);
+      end;
+    NOTSRCERASE:
+      begin
+        DrawSrc(CAIRO_OPERATOR_LIGHTEN);
+        InvertDest;
+      end;
+    MERGEPAINT:
+      begin
+        SnapSource;
+        InvertDest;
+        DrawSrc(CAIRO_OPERATOR_DARKEN);
+        InvertDest;
+      end;
   else
-    DestContext.drawSurface(@ATargetRect,
-      SrcContext.CairoSurface, @ASrcRect, nil, nil);
-
-  { Restore default operator if changed }
-  if Rop = SRCINVERT then
-    cairo_set_operator(DestContext.pcr, CAIRO_OPERATOR_OVER);
+    DrawSrc(CAIRO_OPERATOR_OVER);
+  end;
+  if RopSnap <> nil then
+    cairo_surface_destroy(RopSnap);
   Result := True;
 end;
 
@@ -5796,6 +6478,7 @@ var
   pdisp:PGdkDisplay;
   pmon:PgdkMonitor;
   pr:PRect;
+  AMonList: PGListModel;
 begin
   Result:=True;
   Case uiAction of
@@ -5810,18 +6493,25 @@ begin
                   GetSystemMetrics(SM_CXVIRTUALSCREEN),
                   GetSystemMetrics(SM_CYVIRTUALSCREEN));
       { Try to refine with actual workarea from the primary monitor }
+      { the first monitor, as everywhere here (GTK 4 has no primary one);
+        the list gives a reference of its own }
       pdisp:=TGdkDisplay.get_default;
-      pmon:=pdisp^.get_primary_monitor();
-      if not Assigned(pmon) then begin
-        if pdisp^.get_n_monitors > 0 then
-          pmon := pdisp^.get_monitor(0);
+      pmon:=nil;
+      if pdisp <> nil then
+      begin
+        AMonList := gtk4_display_get_monitors(pdisp);
+        if (AMonList <> nil) and (g_list_model_get_n_items(AMonList) > 0) then
+        begin
+          pmon := PGdkMonitor(g_list_model_get_item(AMonList, Gtk4PrimaryMonitorIndex));
+          if pmon = nil then
+            pmon := PGdkMonitor(g_list_model_get_item(AMonList, 0));
+        end;
       end;
       if Assigned(pmon) then
       begin
+        try
         wa.x := 0; wa.y := 0; wa.width := 0; wa.height := 0;
-        pmon^.get_workarea(@wa);
-        if (wa.width <= 0) or (wa.height <= 0)
-        or (wa.width > 32768) or (wa.height > 32768) then
+        if not Gtk4X11MonitorWorkarea(pmon, wa) then
         begin
           wa.x := 0; wa.y := 0; wa.width := 0; wa.height := 0;
           gdk_monitor_get_geometry(pmon, @wa);
@@ -5833,6 +6523,9 @@ begin
           pr^.Top:=wa.y;
           pr^.Width:=wa.width;
           pr^.Height:=wa.height;
+        end;
+        finally
+          g_object_unref(pmon);
         end;
       end;
     end;
@@ -5875,7 +6568,11 @@ function TGtk4WidgetSet.WindowFromPoint(APoint: TPoint): HWND;
 var
   AList, ANode: PGList;
   AWindow: PGtkWindow;
-  AWidget, APickedWidget: PGtkWidget;
+  AWidget, APickedWidget, UnderPointer: PGtkWidget;
+  ASurface: PGdkWindow;
+  ASeat: PGdkSeat;
+  CurPos: TPoint;
+  FirstPass: Boolean;
   Alloc: TGtkAllocation;
   AHandle: TGtk4Widget;
   LocalX, LocalY: Double;
@@ -5885,12 +6582,52 @@ begin
   Result := 0;
   AList := gtk_window_list_toplevels;
   if AList = nil then Exit;
+  { The list of toplevels is not in stacking order, and GTK4 cannot ask for
+    it. For the point the pointer is at - what drag and drop, docking and the
+    hints ask for - the display says which surface is on top there: that
+    window is tried first. Other points get the first window that contains
+    them, as before. }
+  UnderPointer := nil;
+  if gdk_display_get_default <> nil then
+  begin
+    ASeat := gdk_display_get_default_seat(gdk_display_get_default);
+    if (ASeat <> nil) and (gdk_seat_get_pointer(ASeat) <> nil) then
+    begin
+      { one query for both the surface and the position (as GetCursorPos) }
+      LocalX := 0; LocalY := 0;
+      ASurface := gdk4_device_get_surface_at_position(gdk_seat_get_pointer(ASeat), @LocalX, @LocalY);
+      if ASurface <> nil then
+        UnderPointer := gtk4_native_get_for_surface(ASurface);
+      if (UnderPointer <> nil) and Gtk4X11GetWindowOrigin(UnderPointer, OrigX, OrigY) then
+      begin
+        CurPos.X := Round(LocalX + OrigX);
+        CurPos.Y := Round(LocalY + OrigY);
+      end
+      else
+        CurPos := Point(Round(LocalX), Round(LocalY));
+      if (UnderPointer <> nil)
+         and ((CurPos.X <> APoint.X) or (CurPos.Y <> APoint.Y)
+           or (g_list_find(AList, Pgpointer(UnderPointer)) = nil)) then
+        UnderPointer := nil; { another point, or a popover / a surface that is no toplevel }
+    end;
+  end;
+  FirstPass := UnderPointer <> nil;
   try
     ANode := AList;
-    while ANode <> nil do
+    while (ANode <> nil) or FirstPass do
     begin
-      AWindow := PGtkWindow(ANode^.data);
-      ANode := ANode^.next;
+      if FirstPass then
+      begin
+        AWindow := PGtkWindow(UnderPointer);
+        FirstPass := False;
+      end
+      else
+      begin
+        AWindow := PGtkWindow(ANode^.data);
+        ANode := ANode^.next;
+        if PGtkWidget(AWindow) = UnderPointer then
+          Continue;
+      end;
       if (AWindow = nil) or (not Gtk4IsGtkWindow(PGObject(AWindow))) then
         Continue;
       AWidget := PGtkWidget(AWindow);
@@ -5925,8 +6662,12 @@ begin
          (LocalY >= 0) and (LocalY < Alloc.height) then
       begin
         { Try to pick the deepest widget at this point }
+        { Not GTK_PICK_NON_TARGETABLE: the paint layer every LCL container has
+          on top of its children is not targetable, and with that flag it was
+          always the one found - the result was the form, never a child
+          (measured). }
         APickedWidget := gtk4_widget_pick(AWidget, LocalX, LocalY,
-          GTK_PICK_DEFAULT or GTK_PICK_INSENSITIVE or GTK_PICK_NON_TARGETABLE);
+          GTK_PICK_DEFAULT or GTK_PICK_INSENSITIVE);
         if APickedWidget <> nil then
         begin
           { Walk up to find the first widget with an LCL handle }

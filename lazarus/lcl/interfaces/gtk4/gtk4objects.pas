@@ -27,7 +27,7 @@ uses
   // LCL
   LCLType, LCLProc, LazLoggerBase, LazTracer, Graphics,
   LazGtk4, LazGdk4, LazGObject2, LazGLib2, LazGdkPixbuf2,
-  LazPango1, LazPangoCairo1, LazCairo1, gtk4procs;
+  LazPango1, LazPangoCairo1, LazCairo1, LazGtk4_Compat, gtk4procs;
 
 type
   TGtk4DeviceContext = class;
@@ -51,8 +51,10 @@ type
   private
     FShared: Boolean;
     fContext:TGtk4DeviceContext;
+    FSavedRefs: Integer; { SaveDC levels that remember this object as the selected one }
   public
     constructor Create; override;
+    destructor Destroy; override;
     function Select(ACtx:TGtk4DeviceContext):TGtk4ContextObject;virtual;
     function Get(szbuf:integer;pbuf:pointer):integer;virtual;abstract;
     property Shared: Boolean read FShared write FShared;
@@ -89,6 +91,8 @@ type
   private
     FColor: TColor;
     FStyle: LongWord;
+    FGapOpaque: Boolean;     { hatch: the gaps are painted (OPAQUE) ... }
+    FGapColor: TColorRef;    { ... in this colour (the background colour of the DC) }
     procedure SetColor(AValue: TColor);
     procedure SetStyle(AStyle:longword);
   public
@@ -100,6 +104,7 @@ type
     function Get(szbuf:integer;pbuf:pointer):integer;override;
     destructor Destroy;override;
     procedure UpdatePattern;
+    procedure UpdatePatternFor(AOpaque: Boolean; AColor: TColorRef);
     property Color: TColor read FColor write SetColor;
     property Context: TGtk4DeviceContext read FContext write FContext;
     property Style: LongWord read FStyle write SetStyle;
@@ -209,6 +214,24 @@ type
     FvClipRect: TRect;
     FCurrentPen: TGtk4Pen;
     FBkMode: Integer;
+    FBkColor: TColorRef;        { SetBkColor; while not set, the brush colour (the LCL sets both together) }
+    FBkColorSet: Boolean;
+    FPenPos: TPoint;            { MoveToEx/LineTo position, logical units }
+    FSavedStates: array of record  { SaveDC/RestoreDC: what cairo_save does not keep }
+      BkColor: TColorRef;
+      BkColorSet: Boolean;
+      PenPos: TPoint;
+      { the selected objects; nil once the object was deleted (see
+        ForgetSavedObject) }
+      Pen: TGtk4Pen;
+      Brush: TGtk4Brush;
+      Font: TGtk4Font;
+      TextColor: TColorRef;
+      BkMode: Integer;
+      Rop2: Integer;
+      MapMode: Integer;
+      ViewPortExt, ViewPortOrg, WindowExt: TPoint;
+    end;
     FMapMode: Integer;
     FViewPortExt: TPoint;
     FViewPortOrg: TPoint;
@@ -227,6 +250,8 @@ type
     procedure ApplyBrush;
     procedure ApplyFont;
     procedure ApplyPen;
+    procedure ApplyRop2(AColor: TColor; APattern: Boolean);
+    procedure Rop2Done;
     procedure FillAndStroke;
   public
     CairoSurface: Pcairo_surface_t;
@@ -267,6 +292,17 @@ type
     procedure fillRect(ARect: PRect; ABrush: HBRUSH); overload;
     procedure fillRect(x, y, w, h: Integer; ABrush: HBRUSH); overload;
     procedure fillRect(x, y, w, h: Integer); overload;
+    procedure fillRegion(ARegion: Pcairo_region_t; ABrush: HBRUSH);
+    procedure fillRectBkColor(ARect: PRect);
+    function GetBkColor: TColorRef;
+    function SetBkColor(AColor: TColorRef): TColorRef;
+    procedure SaveState;
+    procedure RestoreState;
+    procedure ClearSavedStates;
+    procedure ForgetSavedObject(AObject: TGtk4ContextObject);
+    procedure ApplyMapMode(AExtentsChanged: Boolean = True);
+    function CopyForSelfBlit(ASurface: Pcairo_surface_t; const ASrc: TRect;
+      out AOrigin: TPoint): Pcairo_surface_t;
     function RoundRect(X1, Y1, X2, Y2: Integer; RX, RY: Integer): Boolean;
     function drawFrameControl(arect:TRect;uType,uState:cardinal):boolean;
     function drawFocusRect(const aRect: TRect): boolean;
@@ -320,6 +356,12 @@ function ReplaceUnderscoresWithAmpersands(const S: string): string; inline;
 implementation
 
 uses gtk4int,controls;
+
+var
+  { the device contexts that have SaveDC levels (few at any time), so that a
+    GDI object that is destroyed can take itself out of them }
+  Gtk4SavedStateDCs: TFPList = nil;
+  Gtk4SavedStateLock: TRTLCriticalSection;
 
 const
   PixelOffset = 0.5; // Cairo API needs 0.5 pixel offset to not make blurry lines
@@ -495,6 +537,26 @@ begin
   FShared := False;
 end;
 
+destructor TGtk4ContextObject.Destroy;
+var
+  i: Integer;
+begin
+  { a SaveDC level still names this object: it must not be selected again by
+    RestoreDC (TCanvas frees the handle of a pen whose colour was changed) }
+  if FSavedRefs > 0 then
+  begin
+    EnterCriticalSection(Gtk4SavedStateLock);
+    try
+      if Gtk4SavedStateDCs <> nil then
+        for i := 0 to Gtk4SavedStateDCs.Count - 1 do
+          TGtk4DeviceContext(Gtk4SavedStateDCs[i]).ForgetSavedObject(Self);
+    finally
+      LeaveCriticalSection(Gtk4SavedStateLock);
+    end;
+  end;
+  inherited Destroy;
+end;
+
 function TGtk4ContextObject.Select(ACtx:TGtk4DeviceContext): TGtk4ContextObject;
 begin
   DbgS('Default context object selected, please implement');
@@ -522,39 +584,64 @@ begin
   FHandle := cairo_region_create_rectangle(@ARect);
 end;
 
+{ Closed path of a rectangle with elliptical corners (radii rx, ry, limited to
+  half the size); a plain rectangle when a radius is not positive. }
+procedure Gtk4RoundRectPath(cr: Pcairo_t; x, y, w, h, rx, ry: Double);
+
+  procedure Corner(cx, cy, a1, a2: Double);
+  begin
+    cairo_save(cr);
+    cairo_translate(cr, cx, cy);
+    cairo_scale(cr, rx, ry);
+    cairo_arc(cr, 0, 0, 1, a1, a2);
+    cairo_restore(cr);
+  end;
+
+begin
+  if rx > w / 2 then rx := w / 2;
+  if ry > h / 2 then ry := h / 2;
+  cairo_new_path(cr);
+  if (rx <= 0) or (ry <= 0) then
+  begin
+    cairo_rectangle(cr, x, y, w, h);
+    exit;
+  end;
+  Corner(x + w - rx, y + ry, -Pi / 2, 0);
+  Corner(x + w - rx, y + h - ry, 0, Pi / 2);
+  Corner(x + rx, y + h - ry, Pi / 2, Pi);
+  Corner(x + rx, y + ry, Pi, Pi * 1.5);
+  cairo_close_path(cr);
+end;
+
+{ Region of a shape: the shape is drawn at the origin of a mask of its own
+  size and the region is moved to (X1,Y1) afterwards. }
 constructor TGtk4Region.Create(X1,Y1,X2,Y2,nW,nH: Integer);
 var
   ASurface: pcairo_surface_t;
   cr:Pcairo_t;
-  rr:double;
-  w,h:integer;
+  w,h,t:integer;
 begin
   inherited Create;
   FHandle := nil;
+  if X2 < X1 then begin t := X1; X1 := X2; X2 := t; end;
+  if Y2 < Y1 then begin t := Y1; Y1 := Y2; Y2 := t; end;
   w:=x2-x1;
   h:=y2-y1;
-  rr:=nW/2;
+  if (w <= 0) or (h <= 0) then
+  begin
+    FHandle := cairo_region_create;
+    exit;
+  end;
 
   ASurface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
   cr:=cairo_create(ASurface);
   try
-    cairo_new_path(cr);
-
-    cairo_move_to(cr,x1,y2-rr);
-    cairo_line_to(cr,x1,y1+rr);
-    cairo_arc(cr,x1 + rr, y1 + rr, rr, pi, 3*pi/2);
-    cairo_line_to(cr,x2-rr,y1);
-    cairo_arc(cr,x2 - rr, y1 + rr, rr, 3*pi/2, 0);
-    cairo_line_to(cr,x2,y2-rr);
-    cairo_arc(cr,x2 - rr, y2 - rr, rr, 0, pi/2);
-    cairo_line_to(cr,x1-rr,y2);
-    cairo_arc(cr,x1 + rr, y2 - rr, rr, pi/2, pi);
-
-    cairo_close_path(cr);
+    Gtk4RoundRectPath(cr, 0, 0, w, h, nW / 2, nH / 2);
     cairo_set_source_rgba(cr,1,1,1,1);
-    cairo_fill_preserve(cr);
+    cairo_fill(cr);
 
     FHandle := gdk_cairo_region_create_from_surface(ASurface);
+    cairo_region_translate(FHandle, X1, Y1);
   finally
     cairo_destroy(cr);
     cairo_surface_destroy(ASurface);
@@ -565,39 +652,37 @@ constructor TGtk4Region.CreateEllipse(X1,Y1,X2,Y2: Integer);
 var
   ASurface: pcairo_surface_t;
   cr:Pcairo_t;
-  w,h:integer;
-  save_matrix: Tcairo_matrix_t;
+  w,h,t:integer;
 begin
   inherited Create;
   FHandle := nil;
+  if X2 < X1 then begin t := X1; X1 := X2; X2 := t; end;
+  if Y2 < Y1 then begin t := Y1; Y1 := Y2; Y2 := t; end;
   w:=x2-x1;
   h:=y2-y1;
+  if (w <= 0) or (h <= 0) then
+  begin
+    FHandle := cairo_region_create;
+    exit;
+  end;
 
   ASurface := cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
   cr:=cairo_create(ASurface);
   try
     cairo_save(cr);
     try
-      cairo_get_matrix(cr, @save_matrix);
-      cairo_translate (cr, x1 + w / 2.0 + PixelOffset, y1 + h / 2.0 + PixelOffset);
+      cairo_translate (cr, w / 2.0, h / 2.0);
       cairo_scale (cr, w / 2.0, h / 2.0);
       cairo_new_path(cr);
-      cairo_arc
-          (
-            (*cr =*) cr,
-            (*xc =*) 0,
-            (*yc =*) 0,
-            (*radius =*) 1,
-            (*angle1 =*) 0,
-            (*angle2 =*) 2 * Pi
-          );
+      cairo_arc(cr, 0, 0, 1, 0, 2 * Pi);
       cairo_close_path(cr);
-      cairo_set_source_rgba(cr,1,1,1,1);
-      cairo_fill_preserve(cr);
     finally
       cairo_restore(cr);
     end;
+    cairo_set_source_rgba(cr,1,1,1,1);
+    cairo_fill(cr);
     FHandle := gdk_cairo_region_create_from_surface(ASurface);
+    cairo_region_translate(FHandle, X1, Y1);
   finally
     cairo_destroy(cr);
     cairo_surface_destroy(ASurface);
@@ -673,8 +758,11 @@ var
   SavedEscapement: Longint;
   SavedQuality: Byte;
   SavedPitchAndFamily: Byte;
+  SavedUnderline, SavedStrikeOut: Byte;
 begin
   if not Assigned(fHandle) then exit;
+  SavedUnderline := fLogFont.lfUnderline;
+  SavedStrikeOut := fLogFont.lfStrikeOut;
   { Preserve attributes that Pango cannot represent before clearing }
   SavedCharSet := fLogFont.lfCharSet;
   SavedEscapement := fLogFont.lfEscapement;
@@ -688,6 +776,8 @@ begin
   fLogFont.lfEscapement := SavedEscapement;
   fLogFont.lfQuality := SavedQuality;
   fLogFont.lfPitchAndFamily := SavedPitchAndFamily;
+  fLogFont.lfUnderline := SavedUnderline;
+  fLogFont.lfStrikeOut := SavedStrikeOut;
 
   members:=fHandle^.get_set_fields;
   if PANGO_FONT_MASK_FAMILY in members then
@@ -734,7 +824,9 @@ begin
     begin
       { in points }
       //sz:=round(96*sz/PANGO_SCALE/72);//round(2.03*sz/PANGO_SCALE);
-      sz := MulDiv(PANGO_PIXELS(sz), 96{Screen.PixelsPerInch}, 72 )
+      { from the size in pango units: rounding it to whole points first
+        made 22 pixels of 10.5 points at 144 dpi (21) }
+      sz := Round(sz * Gtk4ScreenDPIF / (72 * PANGO_SCALE))
     end;
 
     fLogFont.lfHeight:=sz;//round(sz/PANGO_SCALE);
@@ -754,6 +846,8 @@ begin
   end else
   begin
     AContext := pango_cairo_create_context(ACairo);
+    { a context of our own does not know the text scaling of the desktop }
+    pango_cairo_context_set_resolution(AContext, Gtk4ScreenDPIF);
   end;
   FHandle := pango_font_description_copy(pango_context_get_font_description(AContext));
   FFontName := pango_font_description_get_family(FHandle);
@@ -770,6 +864,26 @@ begin
   FLayout^.set_font_description(FHandle);
   if AOwnsContext then
     g_object_unref(AContext);
+end;
+
+procedure Gtk4SetDefaultFontSize(ADesc: PPangoFontDescription);
+var
+  ADefault: PPangoFontDescription;
+  ASize: Integer;
+begin
+  ASize := 0;
+  if Gtk4WidgetSet.DefaultAppFontName <> '' then
+  begin
+    ADefault := pango_font_description_from_string(PgChar(Gtk4WidgetSet.DefaultAppFontName));
+    ASize := ADefault^.get_size;
+    if (ASize > 0) and ADefault^.get_size_is_absolute then
+      ADesc^.set_absolute_size(ASize)
+    else if ASize > 0 then
+      ADesc^.set_size(ASize);
+    pango_font_description_free(ADefault);
+  end;
+  if ASize <= 0 then
+    ADesc^.set_size(10 * PANGO_SCALE);
 end;
 
 constructor TGtk4Font.Create(ALogFont: TLogFont; const ALongFontName: String);
@@ -796,6 +910,10 @@ begin
       AContext^.set_font_map(AFontMap);
     if Assigned(APangoLanguage) then
       AContext^.set_language(APangoLanguage);
+    { A font given in points (the default font) is laid out at the
+      resolution of the context; one made here has 96, whatever the text
+      scaling of the desktop is. Fonts with a pixel height are not touched. }
+    pango_cairo_context_set_resolution(AContext, Gtk4ScreenDPIF);
   end;
   if IsFontNameDefault(FFontName) or (FFontName = '') then
   begin
@@ -834,10 +952,16 @@ begin
   end;
 
   if ALogFont.lfHeight <> 0 then
-    FHandle^.set_absolute_size(Abs(ALogFont.lfHeight) * PANGO_SCALE);
+    FHandle^.set_absolute_size(Abs(ALogFont.lfHeight) * PANGO_SCALE)
+  else if not (PANGO_FONT_MASK_SIZE in FHandle^.get_set_fields) then
+    { a name without a size: the size of the default font (qt5). Without a size
+      Pango has metrics of height 0, and DrawText drew nothing. }
+    Gtk4SetDefaultFontSize(FHandle);
   if ALogFont.lfItalic > 0 then
     FHandle^.set_style(PANGO_STYLE_ITALIC);
-  FHandle^.set_weight(TPangoWeight(ALogFont.lfWeight));
+  { FW_DONTCARE (0) is "no preference", not Pango weight 0 }
+  if ALogFont.lfWeight <> FW_DONTCARE then
+    FHandle^.set_weight(TPangoWeight(ALogFont.lfWeight));
 
   { lfEscapement → store as lfOrientation for drawText rotation.
     drawText uses lfOrientation for cairo_rotate. }
@@ -1360,10 +1484,13 @@ end;
 
 destructor TGtk4Brush.Destroy;
 begin
+  { the pixels of the pattern are released with its surface (create_stipple);
+    without a pattern they are still ours }
   if Assigned(brush_pattern) then
-    cairo_pattern_destroy(brush_pattern);
-  if Assigned(pat_buf) then
-  freeandnil(pat_buf);
+    cairo_pattern_destroy(brush_pattern)
+  else if Assigned(pat_buf) then
+    FreeMem(pat_buf);
+  pat_buf := nil;
   inherited Destroy;
 end;
 
@@ -1373,13 +1500,18 @@ var
   clr:dword;
   rgb:array[0..3] of byte absolute clr;
   pat_sample,psrc,pdst:pdword;
+  gap, gapclr: dword;
 begin
   if Self.LogBrush.lbStyle<>BS_HATCHED then exit;
 
   if Assigned(Self.brush_pattern) then
   begin
+     { the pixels belong to the surface of the pattern (create_stipple): a
+       cairo context may still hold the pattern as its source, also in a
+       state saved by SaveDC }
      cairo_pattern_destroy(brush_pattern);
-     freeandnil(pat_buf);
+     brush_pattern := nil;
+     pat_buf := nil;
   end;
   case TBrushStyle(Self.LogBrush.lbHatch+ord(bsHorizontal)) of
   bsHorizontal:
@@ -1419,21 +1551,52 @@ begin
   getmem(pat_buf,w*h*sizeof(dword));
   pdst:=pat_buf;
   clr:=ColorToRgb(Self.Color);
+  { Between the hatch lines: nothing (TRANSPARENT), or the background colour
+    of the DC (OPAQUE) - see TGtk4DeviceContext.ApplyBrush. They were always
+    opaque white. }
+  gap := 0;
+  if FGapOpaque then
+  begin
+    gapclr := ColorToRGB(TColor(FGapColor));
+    gap := $ff000000 or ((gapclr and $FF) shl 16) or (gapclr and $FF00) or ((gapclr shr 16) and $FF);
+  end;
   for i:=0 to h-1 do
   for j:=0 to w-1 do
   begin
     case psrc^ of
     clr_A: pdst^:=$ff000000 or (rgb[0] shl 16) or (rgb[1] shl 8) or (rgb[2]);
-    clr_B: pdst^:=$ffffffff;
+    clr_B: pdst^:=gap;
     end;
     inc(psrc); inc(pdst);
   end;
   {GTK4 states the buffer must exist, until image that uses the buffer - destroyed}
   brush_pattern:=create_stipple(PByte(pat_buf),w,h);
+  if brush_pattern = nil then
+    pat_buf := nil; { released by create_stipple }
 end;
 
 
 
+procedure TGtk4Brush.UpdatePatternFor(AOpaque: Boolean; AColor: TColorRef);
+begin
+  if LogBrush.lbStyle <> BS_HATCHED then exit;
+  if Assigned(brush_pattern) and (AOpaque = FGapOpaque)
+     and ((not AOpaque) or (AColor = FGapColor)) then exit;
+  FGapOpaque := AOpaque;
+  FGapColor := AColor;
+  UpdatePattern;
+end;
+
+var
+  Gtk4StippleDataKey: Integer;
+
+procedure Gtk4FreeStippleData(AData: Pointer); cdecl;
+begin
+  FreeMem(AData);
+end;
+
+{ stipple_data (GetMem) is handed over: it is released with the surface, that
+  is when nothing uses the pattern any more. }
 function create_stipple(stipple_data:pbyte;width,height:integer):pcairo_pattern_t;
 var
   surface:pcairo_surface_t;
@@ -1443,6 +1606,13 @@ begin
 	stride := cairo_format_stride_for_width (CAIRO_FORMAT_ARGB32, width);
 	surface := cairo_image_surface_create_for_data (stipple_data, CAIRO_FORMAT_ARGB32, width, height,
 	                                               stride);
+	if cairo_surface_set_user_data(surface, @Gtk4StippleDataKey, stipple_data, @Gtk4FreeStippleData) <> 0 then
+	begin
+		{ not handed over (out of memory): no pattern, and the pixels go here }
+		cairo_surface_destroy(surface);
+		FreeMem(stipple_data);
+		exit(nil);
+	end;
 	pattern := cairo_pattern_create_for_surface (surface);
 	cairo_surface_destroy (surface);
 	cairo_pattern_set_extend (pattern, CAIRO_EXTEND_REPEAT);
@@ -1523,11 +1693,121 @@ begin
     background and hatch brush gaps — solid brush fills are unaffected. }
   SetSourceColor(FCurrentBrush.Color);
 
+  { a hatch brush: its pattern for the background mode and colour of this DC
+    (also builds the pattern of a brush that was never selected, as the one
+    FillRect is given) }
+  if FCurrentBrush.LogBrush.lbStyle = BS_HATCHED then
+    FCurrentBrush.UpdatePatternFor(FBkMode = OPAQUE, GetBkColor);
+
   if Self.FCurrentBrush.Style <> 0 then
   begin
     if Assigned(Self.FCurrentBrush.brush_pattern) then
       cairo_set_source(pcr, Self.FCurrentBrush.brush_pattern);
   end;
+end;
+
+{ SetROP2: how the pen and the interior of a shape combine with what is
+  already there. The source colour is set by the caller; this replaces it
+  where the mode asks for it (APattern: the source is a pattern, its colours
+  cannot be inverted) and picks the cairo operator.
+  cairo has no bitwise operators. Inverting is exact (difference with white);
+  XOR, OR and AND are difference, lighten and darken, which equal the bitwise
+  result where a colour channel of either side is 0 or 255 and approximate it
+  in between. The four modes that need the inverted destination as an operand
+  (R2_MERGEPENNOT, R2_MASKPENNOT, R2_NOTMERGEPEN, R2_NOTMASKPEN) draw as
+  R2_COPYPEN. Rop2Done after the stroke or fill puts the operator back: text
+  and blits do not follow the mode. }
+procedure TGtk4DeviceContext.ApplyRop2(AColor: TColor; APattern: Boolean);
+var
+  Inv: TColor;
+begin
+  cairo_set_operator(pcr, CAIRO_OPERATOR_OVER);
+  if FRop2 = R2_COPYPEN then exit;
+  Inv := TColor(ColorToRGB(AColor) xor $FFFFFF);
+  case FRop2 of
+    R2_BLACK: SetSourceColor(clBlack);
+    R2_WHITE: SetSourceColor(clWhite);
+    R2_NOP: cairo_set_operator(pcr, CAIRO_OPERATOR_DEST);
+    R2_NOT:
+      begin
+        SetSourceColor(clWhite);
+        cairo_set_operator(pcr, CAIRO_OPERATOR_DIFFERENCE);
+      end;
+    R2_NOTCOPYPEN:
+      if not APattern then SetSourceColor(Inv);
+    R2_XORPEN: cairo_set_operator(pcr, CAIRO_OPERATOR_DIFFERENCE);
+    R2_NOTXORPEN:
+      begin
+        if not APattern then SetSourceColor(Inv);
+        cairo_set_operator(pcr, CAIRO_OPERATOR_DIFFERENCE);
+      end;
+    R2_MASKPEN: cairo_set_operator(pcr, CAIRO_OPERATOR_DARKEN);
+    R2_MASKNOTPEN:
+      begin
+        if not APattern then SetSourceColor(Inv);
+        cairo_set_operator(pcr, CAIRO_OPERATOR_DARKEN);
+      end;
+    R2_MERGEPEN: cairo_set_operator(pcr, CAIRO_OPERATOR_LIGHTEN);
+    R2_MERGENOTPEN:
+      begin
+        if not APattern then SetSourceColor(Inv);
+        cairo_set_operator(pcr, CAIRO_OPERATOR_LIGHTEN);
+      end;
+  end;
+end;
+
+procedure TGtk4DeviceContext.Rop2Done;
+begin
+  if FRop2 <> R2_COPYPEN then
+    cairo_set_operator(pcr, CAIRO_OPERATOR_OVER);
+end;
+
+{ The scale of MM_ANISOTROPIC / MM_ISOTROPIC (viewport extent / window extent)
+  on the cairo matrix; the window origin stays where it is. The other modes
+  are not scaled (the metric ones would turn the y axis, and the text with
+  it). }
+{ AExtentsChanged: the mode or an extent was set just now. MM_ISOTROPIC then
+  brings the viewport extent to the common scale, once (GetViewPortExtEx gives
+  that extent, as in qt5 and gtk2); applying the mode again later, on a new
+  cairo context, uses the extents as they are. }
+procedure TGtk4DeviceContext.ApplyMapMode(AExtentsChanged: Boolean = True);
+var
+  M: Tcairo_matrix_t;
+  kx, ky, a, ox, oy: Double;
+begin
+  if pcr = nil then exit;
+  kx := 1;
+  ky := 1;
+  if (FMapMode = MM_ANISOTROPIC) or (FMapMode = MM_ISOTROPIC) then
+  begin
+    if (FWindowExt.X <> 0) and (FViewPortExt.X <> 0) then
+      kx := FViewPortExt.X / FWindowExt.X;
+    if (FWindowExt.Y <> 0) and (FViewPortExt.Y <> 0) then
+      ky := FViewPortExt.Y / FWindowExt.Y;
+    if (FMapMode = MM_ISOTROPIC) and AExtentsChanged
+    and (FWindowExt.X <> 0) and (FWindowExt.Y <> 0) then
+    begin
+      a := Abs(kx);
+      if Abs(ky) < a then a := Abs(ky);
+      if kx < 0 then kx := -a else kx := a;
+      if ky < 0 then ky := -a else ky := a;
+      FViewPortExt := Point(Round(kx * FWindowExt.X), Round(ky * FWindowExt.Y));
+      { the scale of the whole numbers that are kept: the same every time }
+      if FViewPortExt.X <> 0 then kx := FViewPortExt.X / FWindowExt.X;
+      if FViewPortExt.Y <> 0 then ky := FViewPortExt.Y / FWindowExt.Y;
+    end;
+  end;
+  cairo_get_matrix(pcr, @M);
+  if (M.xx = kx) and (M.yy = ky) then exit;
+  { a matrix that is not origin and scale only is somebody else's }
+  if (M.xx = 0) or (M.yy = 0) or (M.xy <> 0) or (M.yx <> 0) then exit;
+  ox := (fncOrigin.X - M.x0) / M.xx;
+  oy := (fncOrigin.Y - M.y0) / M.yy;
+  M.xx := kx;
+  M.yy := ky;
+  M.x0 := fncOrigin.X - ox * kx;
+  M.y0 := fncOrigin.Y - oy * ky;
+  cairo_set_matrix(pcr, @M);
 end;
 
 procedure TGtk4DeviceContext.ApplyFont;
@@ -1551,7 +1831,13 @@ end;
 procedure TGtk4DeviceContext.ApplyPen;
 
   procedure SetDash(d: array of double);
+  var
+    i: Integer;
   begin
+    { dash lengths are in units of the pen width (gtk2, qt5) }
+    if (not FCurrentPen.Cosmetic) and (FCurrentPen.Width > 1) then
+      for i := 0 to High(d) do
+        d[i] := d[i] * FCurrentPen.Width;
     cairo_set_dash(pcr, @d[0], High(d)+1, 0);
   end;
 
@@ -1560,27 +1846,9 @@ var
   w: Double;
 begin
   SetSourceColor(FCurrentPen.Color);
-  case FCurrentPen.Mode of
-    pmBlack: begin
-      SetSourceColor(clBlack);
-      cairo_set_operator(pcr, CAIRO_OPERATOR_OVER);
-    end;
-    pmWhite: begin
-      SetSourceColor(clWhite);
-      cairo_set_operator(pcr, CAIRO_OPERATOR_OVER);
-    end;
-    pmCopy: cairo_set_operator(pcr, CAIRO_OPERATOR_OVER);
-    pmXor: cairo_set_operator(pcr, CAIRO_OPERATOR_XOR);
-    pmNotXor: cairo_set_operator(pcr, CAIRO_OPERATOR_XOR);
-    pmNop: cairo_set_operator(pcr, CAIRO_OPERATOR_DEST);
-    { Cairo lacks bitwise ROP2 operators (GTK2 had GdkFunction for these).
-      pmNot, pmNotCopy, pmMergePenNot, pmMaskPenNot, pmMergeNotPen,
-      pmMaskNotPen, pmMerge, pmNotMerge, pmMask, pmNotMask
-      all require bitwise pixel ops not available in Cairo.
-      Same limitation exists in GTK3. }
-    else
-      cairo_set_operator(pcr, CAIRO_OPERATOR_OVER);
-  end;
+  { the drawing mode of the DC (SetROP2; TCanvas sends Pen.Mode that way).
+    The mode of the pen object was looked at here, which nothing ever set. }
+  ApplyRop2(FCurrentPen.Color, False);
 
   if FCurrentPen.Cosmetic then
     cairo_set_line_width(pcr, 1.0)
@@ -1747,6 +2015,7 @@ begin
   {$ifdef VerboseGtk4DeviceContext}
     DebugLn('TGtk4DeviceContext.Destroy ',dbgHex(PtrUInt(Self)));
   {$endif}
+  ClearSavedStates;
   DeleteObjects;
   if FOwnsCairo and (pcr <> nil) then
     cairo_destroy(pcr);
@@ -1767,6 +2036,9 @@ var
   Matrix: Tcairo_matrix_t;
 begin
   FBkMode := TRANSPARENT;
+  FBkColor := 0;
+  FBkColorSet := False;
+  FPenPos := Point(0, 0);
   FCurrentImage := nil;
   FCurrentRegion := nil;
   FBrush := TGtk4Brush.Create;
@@ -1836,12 +2108,15 @@ begin
     if AFill then
     begin
       ApplyBrush;
+      ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
       cairo_fill_preserve(pcr);
+      Rop2Done;
     end;
     if ABorder then
     begin
       ApplyPen;
       cairo_stroke(pcr);
+      Rop2Done;
     end;
 
     cairo_new_path(pcr);
@@ -1855,6 +2130,106 @@ begin
   RoundRect(x, y, w, h, rx, ry);
 end;
 
+type
+  { an underline or strike out of a run of a layout that Pango would not draw well }
+  TGtk4TextLine = record
+    StrikeOut: Boolean;
+    StartIndex, EndIndex: Integer; { bytes of the text }
+    Bar: TRect;                    { the line, from the left top of the layout }
+  end;
+  TGtk4TextLines = array of TGtk4TextLine;
+
+{ Pango draws an underline where the font wants it, and as thick. Two things go
+  wrong with that:
+  - Some fonts want it at the descent or lower (NeoDunggeunmo, NanumGothic), that
+    is below the line of text, and the background of the next line covers it. The
+    centre of the underline goes half a pixel above the descent at most, as with
+    qt5.
+  - Without antialiasing (as the LCL draws by default) an underline or strike
+    out of less than a pixel may lie between the centres of two rows, then there
+    is none (DejaVu Sans of 13 pixels has no strike out). It gets the row it
+    lies in.
+  Asked for each run: it is the font that draws the text that counts, not the one
+  that was asked for. }
+function Gtk4FindOwnTextLines(ALayout: PPangoLayout; AUnderline, AStrikeOut,
+  AAntialiased: Boolean): TGtk4TextLines;
+var
+  Iter: PPangoLayoutIter;
+  Run: PPangoLayoutRun;
+  Metrics: PPangoFontMetrics;
+  R: TPangoRectangle;
+  Baseline, Position, Descent, Thickness, Lowest: Integer;
+
+  { does the line from ATop on (Pango units) contain the centre of a row? }
+  function IsVisible(ATop: Integer): Boolean;
+  const
+    Margin = 8; { cairo rounds to 1/256 pixel }
+  begin
+    Result := AAntialiased or
+      ((Ceil((ATop + Margin) / PANGO_SCALE - 0.5) + 0.5) * PANGO_SCALE < ATop + Thickness - Margin);
+  end;
+
+  { the row for a line that starts at ATop }
+  function RowOf(ATop: Integer): Integer;
+  begin
+    Result := Ceil(ATop / PANGO_SCALE - 0.5);
+    if (Result + 0.5) * PANGO_SCALE >= ATop + Thickness then
+      Result := Floor((ATop + Thickness / 2) / PANGO_SCALE);
+  end;
+
+  procedure Add(AStrike: Boolean; ARow: Integer);
+  var
+    N: Integer;
+  begin
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N].StrikeOut := AStrike;
+    Result[N].StartIndex := Run^.item^.offset;
+    Result[N].EndIndex := Run^.item^.offset + Run^.item^.length;
+    { 1.75 pixels are one, as with qt5 }
+    Result[N].Bar := Rect(Round(R.x / PANGO_SCALE), ARow,
+      Round((R.x + R.width) / PANGO_SCALE), ARow + Max(1, Thickness div PANGO_SCALE));
+  end;
+
+begin
+  Result := nil;
+  Iter := pango_layout_get_iter(ALayout);
+  repeat
+    Run := pango_layout_iter_get_run_readonly(Iter);
+    if (Run = nil) or (Run^.item = nil) or (Run^.item^.analysis.font = nil) then Continue;
+    Metrics := pango_font_get_metrics(Run^.item^.analysis.font, Run^.item^.analysis.language);
+    if Metrics = nil then Continue;
+    pango_layout_iter_get_run_extents(Iter, nil, @R);
+    Baseline := pango_layout_iter_get_baseline(Iter);
+    { the positions are the top of the line, above the baseline; Position is from
+      the top of the layout }
+    if AUnderline then
+    begin
+      Position := Baseline - pango_font_metrics_get_underline_position(Metrics);
+      Thickness := pango_font_metrics_get_underline_thickness(Metrics);
+      { the bottom of the line of text, in pixels as in GetTextMetrics }
+      Descent := PANGO_PIXELS(Baseline) + PANGO_PIXELS(pango_font_metrics_get_descent(Metrics));
+      Lowest := Descent - (Max(1, Thickness div PANGO_SCALE) + 1) div 2;
+      { less than half of a thin underline below the line, half a pixel of a thick
+        one, does not matter }
+      if (Position + Thickness - Descent * PANGO_SCALE > Min(Thickness, PANGO_SCALE) div 2)
+      and (Position > Lowest * PANGO_SCALE) then
+        Add(False, Lowest)
+      else if not IsVisible(Position) then
+        Add(False, Min(Lowest, RowOf(Position)));
+    end;
+    if AStrikeOut then
+    begin
+      Position := Baseline - pango_font_metrics_get_strikethrough_position(Metrics);
+      Thickness := pango_font_metrics_get_strikethrough_thickness(Metrics);
+      if not IsVisible(Position) then
+        Add(True, RowOf(Position));
+    end;
+    pango_font_metrics_unref(Metrics);
+  until not pango_layout_iter_next_run(Iter);
+  pango_layout_iter_free(Iter);
+end;
+
 procedure TGtk4DeviceContext.drawText(x, y: Integer; AText: PChar; ALen: Integer
   );
 var
@@ -1863,7 +2238,9 @@ var
   Attr: PPangoAttribute;
   AttrList, SavedAttrList: PPangoAttrList;
   UseBack: boolean;
-  ornt:integer;
+  ornt, i:integer;
+  OwnLines: TGtk4TextLines;
+  PX, PY: Double;
 begin
   cairo_save(pcr);
   try
@@ -1876,11 +2253,17 @@ begin
 
     FCurrentFont.Layout^.set_text(AText, ALen);
 
-    UseBack := (FBkMode <> TRANSPARENT) and (FCurrentBrush.Style <> BS_NULL);
+    { OPAQUE: the text has a background in the background colour, whatever
+      brush is selected (qt5, gtk2) }
+    UseBack := (FBkMode <> TRANSPARENT);
+    OwnLines := nil;
+    if (FCurrentFont.FLogFont.lfUnderline <> 0) or (FCurrentFont.FLogFont.lfStrikeOut <> 0) then
+      OwnLines := Gtk4FindOwnTextLines(FCurrentFont.Layout,
+        FCurrentFont.FLogFont.lfUnderline <> 0, FCurrentFont.FLogFont.lfStrikeOut <> 0,
+        cairo_get_antialias(pcr) <> CAIRO_ANTIALIAS_NONE);
     SavedAttrList := nil;
-    if UseBack then
+    if UseBack or (OwnLines <> nil) then
     begin
-      gColor := TColorToTGDKColor(FCurrentBrush.Color);
       { Save existing attributes (underline/strikeout from font constructor).
         pango_layout_get_attributes returns a borrowed ref — take our own ref
         so it survives set_attributes replacing the layout's internal list. }
@@ -1891,17 +2274,42 @@ begin
         AttrList := pango_attr_list_copy(SavedAttrList);
       end else
         AttrList := pango_attr_list_new;
-      Attr := pango_attr_background_new(gColor.red, gColor.green, gColor.blue);
-      pango_attr_list_insert(AttrList, Attr); { takes ownership of Attr }
+      if UseBack then
+      begin
+        gColor := TColorToTGDKColor(TColor(GetBkColor));
+        Attr := pango_attr_background_new(gColor.red, gColor.green, gColor.blue);
+        pango_attr_list_insert(AttrList, Attr); { takes ownership of Attr }
+      end;
+      for i := 0 to High(OwnLines) do
+      begin
+        if OwnLines[i].StrikeOut then
+          Attr := pango_attr_strikethrough_new(False)
+        else
+          Attr := pango_attr_underline_new(PANGO_UNDERLINE_NONE);
+        Attr^.start_index := OwnLines[i].StartIndex;
+        Attr^.end_index := OwnLines[i].EndIndex;
+        pango_attr_list_change(AttrList, Attr); { takes ownership of Attr }
+      end;
       FCurrentFont.Layout^.set_attributes(AttrList);
       pango_attr_list_unref(AttrList);
     end;
 
+    { where the layout starts, in the rotated coordinates }
+    cairo_get_current_point(pcr, @PX, @PY);
     pango_cairo_show_layout(pcr, FCurrentFont.Layout);
-
-    if UseBack then
+    if OwnLines <> nil then
     begin
-      { Restore the font's original attributes (without background) }
+      cairo_new_path(pcr);
+      for i := 0 to High(OwnLines) do
+        with OwnLines[i].Bar do
+          cairo_rectangle(pcr, PX + Left, PY + Top, Right - Left, Bottom - Top);
+      cairo_fill(pcr);
+      cairo_move_to(pcr, PX, PY); { as Pango leaves it }
+    end;
+
+    if UseBack or (OwnLines <> nil) then
+    begin
+      { Restore the font's original attributes }
       FCurrentFont.Layout^.set_attributes(SavedAttrList); { nil is valid }
       if SavedAttrList <> nil then
         pango_attr_list_unref(SavedAttrList);
@@ -1915,6 +2323,25 @@ procedure TGtk4DeviceContext.drawEllipse(x, y, w, h: Integer; AFill, ABorder: Bo
 var
   save_matrix: Tcairo_matrix_t;
 begin
+  if w < 0 then begin x := x + w; w := -w; end;
+  if h < 0 then begin y := y + h; h := -h; end;
+  if (w = 0) or (h = 0) then
+  begin
+    { one pixel wide or high: a line. cairo_scale(0) would leave the context
+      in an error state, after which nothing is drawn on it any more. }
+    if ABorder then
+    begin
+      cairo_save(pcr);
+      cairo_new_path(pcr);
+      cairo_move_to(pcr, x + PixelOffset, y + PixelOffset);
+      cairo_line_to(pcr, x + w + PixelOffset, y + h + PixelOffset);
+      ApplyPen;
+      cairo_set_line_cap(pcr, CAIRO_LINE_CAP_SQUARE);
+      cairo_stroke(pcr);
+      cairo_restore(pcr);
+    end;
+    exit;
+  end;
   cairo_save(pcr);
   try
     cairo_get_matrix(pcr, @save_matrix);
@@ -1934,7 +2361,9 @@ begin
     if AFill then
     begin
       ApplyBrush;
+      ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
       cairo_fill_preserve(pcr);
+      Rop2Done;
     end;
   finally
     cairo_restore(pcr);
@@ -1943,6 +2372,7 @@ begin
   begin
     ApplyPen;
     cairo_stroke(pcr);
+    Rop2Done;
   end;
   { If ABorder=false, clear current path }
   cairo_new_path(pcr);
@@ -1980,6 +2410,7 @@ begin
   { Stroke after restore so pen width is not scaled by the ellipse transform }
   ApplyPen;
   cairo_stroke(pcr);
+  Rop2Done;
   cairo_new_path(pcr);
 end;
 
@@ -2009,7 +2440,9 @@ begin
     if AFill then
     begin
       ApplyBrush;
+      ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
       cairo_fill_preserve(pcr);
+      Rop2Done;
     end;
   finally
     cairo_restore(pcr);
@@ -2018,6 +2451,7 @@ begin
   begin
     ApplyPen;
     cairo_stroke(pcr);
+    Rop2Done;
   end;
   cairo_new_path(pcr);
 end;
@@ -2050,7 +2484,9 @@ begin
     if AFill then
     begin
       ApplyBrush;
+      ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
       cairo_fill_preserve(pcr);
+      Rop2Done;
     end;
   finally
     cairo_restore(pcr);
@@ -2059,8 +2495,44 @@ begin
   begin
     ApplyPen;
     cairo_stroke(pcr);
+    Rop2Done;
   end;
   cairo_new_path(pcr);
+end;
+
+{ For a blit whose source is this DC's own target: a copy of the source
+  rectangle (with a margin of one pixel, so that a stretching filter samples
+  the same neighbours as from the surface itself). AOrigin is where the
+  rectangle's top left is in the copy. nil: another surface, an empty
+  rectangle, or no copy could be made - the caller then uses the surface. }
+function TGtk4DeviceContext.CopyForSelfBlit(ASurface: Pcairo_surface_t;
+  const ASrc: TRect; out AOrigin: TPoint): Pcairo_surface_t;
+const
+  Margin = 1;
+var
+  ACr: Pcairo_t;
+begin
+  Result := nil;
+  AOrigin := Point(0, 0);
+  if (ASurface = nil) or (pcr = nil) or (ASurface <> cairo_get_target(pcr)) then
+    exit;
+  if (ASrc.Right <= ASrc.Left) or (ASrc.Bottom <= ASrc.Top) then
+    exit;
+  Result := cairo_surface_create_similar(ASurface, CAIRO_CONTENT_COLOR_ALPHA,
+    ASrc.Right - ASrc.Left + 2 * Margin, ASrc.Bottom - ASrc.Top + 2 * Margin);
+  if cairo_surface_status(Result) <> CAIRO_STATUS_SUCCESS then
+  begin
+    { e.g. too large; as a source it would put the error on the context }
+    cairo_surface_destroy(Result);
+    Result := nil;
+    exit;
+  end;
+  ACr := cairo_create(Result);
+  cairo_set_operator(ACr, CAIRO_OPERATOR_SOURCE);
+  cairo_set_source_surface(ACr, ASurface, Margin - ASrc.Left, Margin - ASrc.Top);
+  cairo_paint(ACr);
+  cairo_destroy(ACr);
+  AOrigin := Point(Margin, Margin);
 end;
 
 procedure TGtk4DeviceContext.drawSurface(targetRect: PRect;
@@ -2068,17 +2540,38 @@ procedure TGtk4DeviceContext.drawSurface(targetRect: PRect;
   maskRect: PRect);
 var
   M: Tcairo_matrix_t;
+  ACopy: Pcairo_surface_t;
+  ACopyOrg: TPoint;
+  SrcLeft, SrcTop: Integer;
 begin
   {$IFDEF VerboseGtk4DeviceContext}
   DebugLn('TGtk4DeviceContext.DrawSurface ');
   {$ENDIF}
+  if (targetRect = nil) or (sourceRect = nil) or (Surface = nil) then
+    exit;
+  { Nothing to draw. A zero extent would also give cairo a singular matrix,
+    and that error stays on the context: nothing is drawn on it afterwards. }
+  if (targetRect^.Right = targetRect^.Left) or (targetRect^.Bottom = targetRect^.Top)
+  or (sourceRect^.Right = sourceRect^.Left) or (sourceRect^.Bottom = sourceRect^.Top) then
+    exit;
+  SrcLeft := sourceRect^.Left;
+  SrcTop := sourceRect^.Top;
+  { Copying inside one surface (TCanvas.CopyRect on itself, scrolling): the
+    source pixels are taken from a copy, the target is being written. }
+  ACopy := CopyForSelfBlit(Surface, sourceRect^, ACopyOrg);
+  if ACopy <> nil then
+  begin
+    Surface := ACopy;
+    SrcLeft := ACopyOrg.X;
+    SrcTop := ACopyOrg.Y;
+  end;
   cairo_save(pcr);
   try
     with targetRect^ do
       cairo_rectangle(pcr, Left + PixelOffset, Top + PixelOffset, Right - Left, Bottom - Top);
     cairo_set_source_surface(pcr, Surface, 0, 0);
     cairo_matrix_init_identity(@M);
-    cairo_matrix_translate(@M, SourceRect^.Left, SourceRect^.Top);
+    cairo_matrix_translate(@M, SrcLeft, SrcTop);
     cairo_matrix_scale(@M,  (sourceRect^.Right-sourceRect^.Left) / (targetRect^.Right-targetRect^.Left),
         (sourceRect^.Bottom-sourceRect^.Top) / (targetRect^.Bottom-targetRect^.Top));
     cairo_matrix_translate(@M, -targetRect^.Left, -targetRect^.Top);
@@ -2087,6 +2580,8 @@ begin
     cairo_paint(pcr);
   finally
     cairo_restore(pcr);
+    if ACopy <> nil then
+      cairo_surface_destroy(ACopy);
   end;
 end;
 
@@ -2218,14 +2713,17 @@ begin
     if AFill then
     begin
       ApplyBrush;
+      ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
       cairo_set_fill_rule(pcr, Tcairo_fill_rule_t(FillRule));
       cairo_fill_preserve(pcr);
+      Rop2Done;
     end;
 
     if ABorder then
     begin
       ApplyPen;
       cairo_stroke(pcr);
+      Rop2Done;
     end;
 
     cairo_new_path(pcr);
@@ -2279,7 +2777,9 @@ begin
       if bFill then
       begin
         ApplyBrush;
+        ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
         cairo_fill_preserve(pcr);
+        Rop2Done;
       end;
     end;
 
@@ -2287,6 +2787,7 @@ begin
     begin
       ApplyPen;
       cairo_stroke(pcr);
+      Rop2Done;
     end
     else
       cairo_new_path(pcr);
@@ -2329,18 +2830,20 @@ begin
     if ABrush <> 0 then
     begin
       ATempBrush := FCurrentBrush;
-      fBkMode := OPAQUE;
       CurrentBrush:= TGtk4Brush(ABrush);
     end;
 
-    applyBrush;
-    cairo_rectangle(pcr, x + PixelOffset, y + PixelOffset, w - 1, h - 1);
-    cairo_fill_preserve(pcr);
-
-    // must paint border, filling is not enough
-    SetSourceColor(FCurrentBrush.Color);
-    cairo_set_line_width(pcr, 1);
-    cairo_stroke(pcr);
+    { The pixels [x, x+w) x [y, y+h), exactly. (An inner rectangle plus a
+      one pixel outline, as before, covers the same pixels only from 2x2 up:
+      an empty rectangle painted two columns, a one pixel wide one lost a
+      pixel and took the dash pattern of the pen.) Empty or reversed: nothing. }
+    if (w > 0) and (h > 0) then
+    begin
+      applyBrush;
+      cairo_new_path(pcr);
+      cairo_rectangle(pcr, x, y, w, h);
+      cairo_fill(pcr);
+    end;
 
     if ABrush <> 0 then
       CurrentBrush:= ATempBrush;
@@ -2354,20 +2857,220 @@ begin
   fillRect(x, y, w, h , 0);
 end;
 
+{ Background colour of the DC (text background in OPAQUE mode, ETO_OPAQUE).
+  It is a property of the DC, not of the selected brush - which may be a
+  shared or stock object. }
+function TGtk4DeviceContext.GetBkColor: TColorRef;
+begin
+  { white until SetBkColor is called (qt5, gtk2, Windows); it does not follow
+    the brush - DrawText selects a hollow one around its text }
+  if FBkColorSet then
+    Result := FBkColor
+  else
+    Result := TColorRef($FFFFFF);
+end;
+
+function TGtk4DeviceContext.SetBkColor(AColor: TColorRef): TColorRef;
+begin
+  Result := GetBkColor;
+  FBkColor := AColor;
+  FBkColorSet := True;
+end;
+
+{ SaveDC/RestoreDC: the background colour and the pen position belong to the
+  saved state (gtk2; qt5 the colour) but are not part of the cairo state. }
+procedure TGtk4DeviceContext.SaveState;
+var
+  n: Integer;
+begin
+  n := Length(FSavedStates);
+  SetLength(FSavedStates, n + 1);
+  FSavedStates[n].BkColor := FBkColor;
+  FSavedStates[n].BkColorSet := FBkColorSet;
+  FSavedStates[n].PenPos := FPenPos;
+  { The selected pen, brush and font, and the text and mapping state: the
+    WinAPI restores them, cairo_restore does not know them. The objects are
+    remembered by pointer; one that is deleted before the RestoreDC takes
+    itself out (TGtk4ContextObject.Destroy), and then the selection of that
+    moment stays. }
+  FSavedStates[n].Pen := FCurrentPen;
+  FSavedStates[n].Brush := FCurrentBrush;
+  FSavedStates[n].Font := FCurrentFont;
+  if FCurrentPen <> nil then Inc(FCurrentPen.FSavedRefs);
+  if FCurrentBrush <> nil then Inc(FCurrentBrush.FSavedRefs);
+  if FCurrentFont <> nil then Inc(FCurrentFont.FSavedRefs);
+  FSavedStates[n].TextColor := FCurrentTextColor;
+  FSavedStates[n].BkMode := FBkMode;
+  FSavedStates[n].Rop2 := FRop2;
+  FSavedStates[n].MapMode := FMapMode;
+  FSavedStates[n].ViewPortExt := FViewPortExt;
+  { the viewport origin is the device offset of the surface (SetViewPortOrgEx) }
+  FSavedStates[n].ViewPortOrg := GetOffset;
+  FSavedStates[n].WindowExt := FWindowExt;
+  if n = 0 then
+  begin
+    EnterCriticalSection(Gtk4SavedStateLock);
+    try
+      if Gtk4SavedStateDCs = nil then
+        Gtk4SavedStateDCs := TFPList.Create;
+      if Gtk4SavedStateDCs.IndexOf(Self) < 0 then
+        Gtk4SavedStateDCs.Add(Self);
+    finally
+      LeaveCriticalSection(Gtk4SavedStateLock);
+    end;
+  end;
+end;
+
+procedure TGtk4DeviceContext.RestoreState;
+var
+  n: Integer;
+begin
+  n := Length(FSavedStates);
+  if n = 0 then exit;
+  FBkColor := FSavedStates[n - 1].BkColor;
+  FBkColorSet := FSavedStates[n - 1].BkColorSet;
+  FPenPos := FSavedStates[n - 1].PenPos;
+  if FSavedStates[n - 1].Pen <> nil then
+  begin
+    Dec(FSavedStates[n - 1].Pen.FSavedRefs);
+    FCurrentPen := FSavedStates[n - 1].Pen;
+  end;
+  if FSavedStates[n - 1].Brush <> nil then
+  begin
+    Dec(FSavedStates[n - 1].Brush.FSavedRefs);
+    FCurrentBrush := FSavedStates[n - 1].Brush;
+  end;
+  if FSavedStates[n - 1].Font <> nil then
+  begin
+    Dec(FSavedStates[n - 1].Font.FSavedRefs);
+    FCurrentFont := FSavedStates[n - 1].Font;
+  end;
+  FCurrentTextColor := FSavedStates[n - 1].TextColor;
+  FBkMode := FSavedStates[n - 1].BkMode;
+  FRop2 := FSavedStates[n - 1].Rop2;
+  FMapMode := FSavedStates[n - 1].MapMode;
+  FViewPortExt := FSavedStates[n - 1].ViewPortExt;
+  if (GetOffset.X <> FSavedStates[n - 1].ViewPortOrg.X) or (GetOffset.Y <> FSavedStates[n - 1].ViewPortOrg.Y) then
+    SetOffset(FSavedStates[n - 1].ViewPortOrg);
+  FWindowExt := FSavedStates[n - 1].WindowExt;
+  SetLength(FSavedStates, n - 1);
+  if n = 1 then
+  begin
+    EnterCriticalSection(Gtk4SavedStateLock);
+    try
+      if Gtk4SavedStateDCs <> nil then
+        Gtk4SavedStateDCs.Remove(Self);
+    finally
+      LeaveCriticalSection(Gtk4SavedStateLock);
+    end;
+  end;
+end;
+
+{ Drops every SaveDC level without restoring it (the cairo context they
+  belonged to is gone, or the DC is). }
+procedure TGtk4DeviceContext.ClearSavedStates;
+var
+  i: Integer;
+begin
+  if Length(FSavedStates) = 0 then exit;
+  for i := 0 to High(FSavedStates) do
+  begin
+    if FSavedStates[i].Pen <> nil then Dec(FSavedStates[i].Pen.FSavedRefs);
+    if FSavedStates[i].Brush <> nil then Dec(FSavedStates[i].Brush.FSavedRefs);
+    if FSavedStates[i].Font <> nil then Dec(FSavedStates[i].Font.FSavedRefs);
+  end;
+  SetLength(FSavedStates, 0);
+  EnterCriticalSection(Gtk4SavedStateLock);
+  try
+    if Gtk4SavedStateDCs <> nil then
+      Gtk4SavedStateDCs.Remove(Self);
+  finally
+    LeaveCriticalSection(Gtk4SavedStateLock);
+  end;
+end;
+
+{ AObject is being destroyed: no saved level may select it again. Called with
+  Gtk4SavedStateLock held. }
+procedure TGtk4DeviceContext.ForgetSavedObject(AObject: TGtk4ContextObject);
+var
+  i: Integer;
+begin
+  for i := 0 to High(FSavedStates) do
+  begin
+    if TGtk4ContextObject(FSavedStates[i].Pen) = AObject then FSavedStates[i].Pen := nil;
+    if TGtk4ContextObject(FSavedStates[i].Brush) = AObject then FSavedStates[i].Brush := nil;
+    if TGtk4ContextObject(FSavedStates[i].Font) = AObject then FSavedStates[i].Font := nil;
+  end;
+end;
+
+{ ExtTextOut(ETO_OPAQUE): the rectangle in the background colour; same pixel
+  coverage as fillRect }
+procedure TGtk4DeviceContext.fillRectBkColor(ARect: PRect);
+begin
+  if (ARect = nil) or (pcr = nil) then exit;
+  cairo_save(pcr);
+  try
+    if (ARect^.Right > ARect^.Left) and (ARect^.Bottom > ARect^.Top) then
+    begin
+      SetSourceColor(TColor(GetBkColor));
+      cairo_new_path(pcr);
+      cairo_rectangle(pcr, ARect^.Left, ARect^.Top,
+        ARect^.Right - ARect^.Left, ARect^.Bottom - ARect^.Top);
+      cairo_fill(pcr);
+    end;
+  finally
+    cairo_restore(pcr);
+  end;
+end;
+
+{ Fills the rectangles of a region (logical coordinates) with ABrush, or with
+  the current brush when ABrush is 0. The DC's brush is left as it was. }
+procedure TGtk4DeviceContext.fillRegion(ARegion: Pcairo_region_t; ABrush: HBRUSH);
+var
+  ASavedBrush: TGtk4Brush;
+  ARect: Tcairo_rectangle_int_t;
+  i: Integer;
+begin
+  if (ARegion = nil) or (pcr = nil) then exit;
+  ASavedBrush := FCurrentBrush;
+  cairo_save(pcr);
+  try
+    if ABrush <> 0 then
+      FCurrentBrush := TGtk4Brush(ABrush);
+    if FCurrentBrush = nil then exit;
+    { a hollow brush paints nothing }
+    if FCurrentBrush.Style = BS_NULL then exit;
+    cairo_new_path(pcr);
+    for i := 0 to cairo_region_num_rectangles(ARegion) - 1 do
+    begin
+      cairo_region_get_rectangle(ARegion, i, @ARect);
+      cairo_rectangle(pcr, ARect.x, ARect.y, ARect.width, ARect.height);
+    end;
+    ApplyBrush;
+    cairo_fill(pcr);
+  finally
+    FCurrentBrush := ASavedBrush;
+    cairo_restore(pcr);
+  end;
+end;
+
 procedure TGtk4DeviceContext.FillAndStroke;
 begin
   if Assigned(FCurrentBrush) and (FCurrentBrush.Style <> BS_NULL) then
   begin
     ApplyBrush;
+    ApplyRop2(FCurrentBrush.Color, FCurrentBrush.Style <> 0);
     if Assigned(FCurrentPen) and (FCurrentPen.Style = psClear) then
       cairo_fill(pcr)
     else
       cairo_fill_preserve(pcr);
+    Rop2Done;
   end;
   if Assigned(FCurrentPen) and (FCurrentPen.Style <> psClear) then
   begin
     ApplyPen;
     cairo_stroke(pcr);
+    Rop2Done;
   end;
 end;
 
@@ -2393,13 +3096,26 @@ end;
 function TGtk4DeviceContext.RoundRect(X1, Y1, X2, Y2: Integer; RX, RY: Integer): Boolean;
 var
   DX, DY,drx,dry: Double;
+  t: Integer;
 begin
   Result := False;
+  if X2 < X1 then begin t := X1; X1 := X2; X2 := t; end;
+  if Y2 < Y1 then begin t := Y1; Y1 := Y2; Y2 := t; end;
   cairo_surface_get_device_offset(cairo_get_target(pcr), @DX, @DY);
   DX := DX+PixelOffset;
   DY := DY+PixelOffset;
-  drx:=rx/2;
-  dry:=ry/2;
+  drx:=Abs(rx)/2;
+  dry:=Abs(ry)/2;
+  { the corner ellipse is at most the rectangle itself }
+  if drx > (X2 - X1) / 2 then drx := (X2 - X1) / 2;
+  if dry > (Y2 - Y1) / 2 then dry := (Y2 - Y1) / 2;
+  { no corner ellipse in one direction: a plain rectangle (the arcs are
+    skipped then, which left a diagonal for a single zero radius) }
+  if (drx = 0) or (dry = 0) then
+  begin
+    drx := 0;
+    dry := 0;
+  end;
   cairo_translate(pcr, DX, DY);
   try
     cairo_move_to(pcr, X1+dRX, Y1);
@@ -2409,7 +3125,7 @@ begin
     EllipseArcPath(X2-dRX-PixelOffset, Y2-dRY-PixelOffset, dRX, dRY, 0, PI/2, True, True);
     cairo_line_to(pcr, X1+dRX, Y2-PixelOffset);
     EllipseArcPath(X1+dRX, Y2-dRY-PixelOffset, dRX, dRY, PI/2, PI, True, True);
-    cairo_line_to(pcr, X1, Y1+dRX);
+    cairo_line_to(pcr, X1, Y1+dRY);
     EllipseArcPath(X1+dRX, Y1+dRY, dRX, dRY, PI, PI*1.5, True, True);
     FillAndStroke;
     Result := True;
@@ -2435,8 +3151,6 @@ function TGtk4DeviceContext.drawFrameControl(arect:TRect;uType,uState:cardinal):
 
   function DrawButton: Boolean;
   var
-    w: PGtkWidget;
-    Context: PGtkStyleContext;
     StateFlags: TGtkStateFlags;
     SubType: Cardinal;
   begin
@@ -2446,55 +3160,30 @@ function TGtk4DeviceContext.drawFrameControl(arect:TRect;uType,uState:cardinal):
 
     if SubType in [DFCS_BUTTONCHECK, DFCS_BUTTON3STATE] then
     begin
-      w := GetStyleWidget(lgsCheckbox);
-      if not Assigned(w) then exit;
-      Context := w^.get_style_context;
-      gtk_style_context_set_state(Context, StateFlags);
-      with aRect do
-      begin
-        gtk_render_background(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-        gtk_render_check(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-      end;
-      Result := True;
+      if (uState and DFCS_BUTTON3STATE) = DFCS_BUTTON3STATE then
+        Include(StateFlags, GTK_STATE_FLAG_INCONSISTENT);
+      Result := Gtk4RenderCheckIndicator(pcr, aRect, False, StateFlags);
     end
     else if (SubType = DFCS_BUTTONRADIO)
          or (SubType = DFCS_BUTTONRADIOIMAGE)
          or (SubType = DFCS_BUTTONRADIOMASK) then
     begin
-      w := GetStyleWidget(lgsRadiobutton);
-      if not Assigned(w) then exit;
-      Context := w^.get_style_context;
-      gtk_style_context_set_state(Context, StateFlags);
-      with aRect do
-      begin
-        gtk_render_background(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-        gtk_render_option(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-      end;
-      Result := True;
+      Result := Gtk4RenderCheckIndicator(pcr, aRect, True, StateFlags);
     end
     else { DFCS_BUTTONPUSH and default }
     begin
-      w := GetStyleWidget(lgsButton);
-      if not Assigned(w) then exit;
-      Context := w^.get_style_context;
-      gtk_style_context_set_state(Context, StateFlags);
-      with aRect do
-      begin
-        gtk_render_background(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-        gtk_render_frame(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-      end;
-      Result := True;
+      { the state is set for the drawing only: the style widget is shared }
+      Result := Gtk4RenderStyleNode(pcr, GetStyleWidget(lgsButton), aRect,
+        StateFlags, True, True);
     end;
   end;
 
   function DrawScroll: Boolean;
   var
     w: PGtkWidget;
-    Context: PGtkStyleContext;
     StateFlags: TGtkStateFlags;
     SubType: Cardinal;
-    ArrowAngle: Double;
-    ArrowSize: Double;
+    ArrowDir: Integer;
   begin
     Result := False;
     SubType := uState and $1F;
@@ -2502,28 +3191,22 @@ function TGtk4DeviceContext.drawFrameControl(arect:TRect;uType,uState:cardinal):
 
     w := GetStyleWidget(lgsVerticalScrollbar);
     if not Assigned(w) then exit;
-    Context := w^.get_style_context;
-    gtk_style_context_set_state(Context, StateFlags);
 
-    { gtk_render_arrow angle: 0=up, pi/2=right, pi=down, 3pi/2=left }
     case SubType of
-      DFCS_SCROLLUP:    ArrowAngle := 0;
-      DFCS_SCROLLDOWN:  ArrowAngle := Pi;
-      DFCS_SCROLLLEFT:  ArrowAngle := 3 * Pi / 2;
-      DFCS_SCROLLRIGHT: ArrowAngle := Pi / 2;
+      DFCS_SCROLLUP:    ArrowDir := 0;
+      DFCS_SCROLLDOWN:  ArrowDir := 2;
+      DFCS_SCROLLLEFT:  ArrowDir := 3;
+      DFCS_SCROLLRIGHT: ArrowDir := 1;
     else
       exit;
     end;
 
-    with aRect do
-    begin
-      gtk_render_background(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-      gtk_render_frame(Context, pcr, Left, Top, Right - Left, Bottom - Top);
-      ArrowSize := Right - Left;
-      if (Bottom - Top) < ArrowSize then
-        ArrowSize := Bottom - Top;
-      gtk_render_arrow(Context, pcr, ArrowAngle, Left, Top, ArrowSize);
-    end;
+    { the state is set for the drawing only: the style widget is shared }
+    Gtk4RenderStyleNode(pcr, w, aRect, StateFlags, True, True);
+    { the arrow: gtk_render_arrow draws the icon of the style, and a scroll
+      bar has none }
+    Gtk4RenderArrowGlyph(pcr, aRect, ArrowDir,
+      Gtk4StyleNodeColor(GetStyleWidget(lgsButton), StateFlags, clBtnText));
     Result := True;
   end;
 
@@ -2626,6 +3309,12 @@ begin
   begin
     Result.y := ParentPixmap^.height;
     Result.x := ParentPixmap^.width;
+  end else
+  if (pcr <> nil) and (cairo_surface_get_type(cairo_get_target(pcr)) = CAIRO_SURFACE_TYPE_IMAGE) then
+  begin
+    { memory DC: the bitmap selected into it }
+    Result.x := cairo_image_surface_get_width(cairo_get_target(pcr));
+    Result.y := cairo_image_surface_get_height(cairo_get_target(pcr));
   end;
   // GTK4: GdkWindow branch removed
 end;
@@ -2637,14 +3326,22 @@ var
 begin
   if not Assigned(pcr) then
     exit(False);
+  Result := True;
   ApplyPen;
+  try
 
+  { the line starts at the DC's pen position, not at cairo's current point:
+    any shape drawn since MoveToEx has replaced that }
+  FX := FPenPos.X;
+  FY := FPenPos.Y;
+  X0 := FPenPos.X;
+  Y0 := FPenPos.Y;
+  FPenPos := Point(X, Y);
+  cairo_new_path(pcr);
+  cairo_move_to(pcr, FX, FY);
 
   if fCurrentPen.Width<=1 then // optimizations
   begin
-    cairo_get_current_point(pcr, @FX, @FY);
-    X0:=round(FX);
-    Y0:=round(FY);
     dx:=X-X0;
     dy:=Y-Y0;
 
@@ -2678,8 +3375,10 @@ begin
   end else
     cairo_line_to(pcr,X+PixelOffset, Y+PixelOffset);
 
-  cairo_stroke_preserve(pcr);
-  Result := True;
+  cairo_stroke(pcr);
+  finally
+    Rop2Done;
+  end;
 end;
 
 function TGtk4DeviceContext.MoveTo(const X, Y: Integer; OldPoint: PPoint): Boolean;
@@ -2690,11 +3389,8 @@ begin
   if not Assigned(pcr) then
     exit(False);
   if OldPoint <> nil then
-  begin
-    cairo_get_current_point(pcr, @dx, @dy);
-    OldPoint^.X := Round(dx);
-    OldPoint^.Y := Round(dy);
-  end;
+    OldPoint^ := FPenPos;
+  FPenPos := Point(X, Y);
   cairo_move_to(pcr, X{-PixelOffset}, Y{-PixelOffset});
   Result := True;
 end;
@@ -2722,8 +3418,10 @@ procedure TGtk4DeviceContext.SetImage(AImage: TGtk4Image);
 var
   APixBuf: PGdkPixbuf;
 begin
-  FCurrentImage := AImage;
-  cairo_destroy(pcr);
+  { An image without pixels (its data did not make a cairo surface): the DC
+    stays as it is. Looked at only after the cairo context had been destroyed,
+    this left the DC with a dangling context. }
+  if AImage = nil then exit;
   APixBuf := AImage.Handle;
   if not Gtk4IsGdkPixbuf(APixBuf) then
   begin
@@ -2732,6 +3430,15 @@ begin
     {$ENDIF}
     exit;
   end;
+  FCurrentImage := AImage;
+  { the context of a paint DC belongs to the snapshot code (CreateFromCairo) }
+  if FOwnsCairo and (pcr <> nil) then
+    cairo_destroy(pcr);
+  pcr := nil;
+  { the SaveDC levels were states of that cairo context: they are gone with
+    it (a RestoreDC for them must not restore on the new context) }
+  FSaveDCCount := 0;
+  ClearSavedStates;
   if FOwnsSurface and (CairoSurface <> nil) then
     cairo_surface_destroy(CairoSurface);
   CairoSurface := cairo_image_surface_create_for_data(APixBuf^.pixels,
@@ -2741,6 +3448,9 @@ begin
                                                 APixBuf^.rowstride);
   pcr := cairo_create(CairoSurface);
   FOwnsSurface := true;
+  FOwnsCairo := True;
+  { the map mode is the DC's, not the bitmap's: its scale on the new context }
+  ApplyMapMode(False);
 end;
 
 function TGtk4DeviceContext.ResetClip: Integer;
@@ -3049,5 +3759,12 @@ begin
 
   LinesList.Free;
 end;
+
+initialization
+  InitCriticalSection(Gtk4SavedStateLock);
+
+finalization
+  FreeAndNil(Gtk4SavedStateDCs);
+  DoneCriticalSection(Gtk4SavedStateLock);
 
 end.

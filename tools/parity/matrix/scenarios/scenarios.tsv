@@ -1,0 +1,791 @@
+cb	cbedge.g01	CB_IDX=3	CB_KEYS=Down Return	CB_OD=list	CB_STYLE=list
+cb	cbedge.g02	CB_IDX=3	CB_KEYS=Down Return	CB_OD=edit	CB_STYLE=edit
+cb	cbedge.g03	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Down Return	CB_OD=list	CB_STYLE=list
+cb	cbedge.g04	CB_IDX=3	CB_KEYS=Down Return	CB_SORT=1	CB_STYLE=list
+cb	cbedge.g05	CB_IDX=3	CB_KEYS=Down Return	CB_SORT=1	CB_STYLE=edit
+cb	cbedge.g06	CB_IDX=2	CB_KEYS=End x F9 Down Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbedge.g07	CB_IDX=2	CB_KEYS=ctrl+a x F9 Down Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbedge.g08	CB_DDIDX=4	CB_IDX=1	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbedge.g09	CB_DDIDX=4	CB_IDX=1	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbedge.g10	CB_IDX=39	CB_ITEMS=40	CB_KEYS=Up Up Return F9 Up Return	CB_STYLE=list
+cb	cbedge.g11	CB_IDX=20	CB_ITEMS=40	CB_KEYS=Down Escape F9 Down Down Return	CB_STYLE=edit
+cb	cbedge.g12	CB_IDX=0	CB_ITEMS=1	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbedge.g13	CB_DDC=2	CB_IDX=2	CB_ITEMS=3	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbedge.g14	CB_IDX=5	CB_KEYS=t Return	CB_STYLE=list
+cb	cbedge.g15	CB_DDACT=close	CB_IDX=1	CB_KEYS=Down Return F2	CB_STYLE=edit
+cb	cbedge.g16	CB_DDACT=close	CB_IDX=1	CB_KEYS=Down Return F2	CB_STYLE=list
+cb	cbedge.g17	CB_DDACT=free	CB_IDX=1	CB_KEYS=Down Return F2	CB_STYLE=edit
+cb	cbedge.g18	CB_DDACT=free	CB_IDX=1	CB_KEYS=Down Return F2	CB_STYLE=list
+cb	cbedge.g19	CB_DDACT=style	CB_IDX=1	CB_KEYS=Down Return F2	CB_STYLE=edit
+cb	cbedge.g20	CB_DDACT=style	CB_IDX=1	CB_KEYS=Down Return F2	CB_STYLE=list
+cb	cbmod.m01	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m02	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m03	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Up F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m04	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Up F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m05	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m06	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m07	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Prior F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m08	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Prior F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m09	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Home F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m10	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Home F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m11	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+End F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m12	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+End F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m13	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod.m14	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m15	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m16	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Up x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m17	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Up x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m18	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Next x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m19	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Next x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m20	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Prior x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m21	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Prior x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m22	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Home x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m23	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Home x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m24	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+End x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m25	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+End x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m26	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m27	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m28	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m29	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Prior shift+Left x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m30	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down Left x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m31	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down Home x Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m32	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Left Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m33	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down ctrl+c Up ctrl+v F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m34	CB_IDX=39	CB_ITEMS=40	CB_KEYS=Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m35	CB_IDX=0	CB_ITEMS=40	CB_KEYS=Up x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m36	CB_IDX=5	CB_ITEMS=40	CB_KEYS=x Down y F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m37	CB_IDX=-1	CB_ITEMS=40	CB_KEYS=Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod.m38	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down Return x F2	CB_STYLE=edit
+cb	cbmod.m39	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down Escape x F2	CB_STYLE=edit
+cb	cbmod.m40	CB_AUTOSEL=0	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Down x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n01	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Up F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n02	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n03	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Prior F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n04	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Home F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n05	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+End F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n06	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n07	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Prior F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n08	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Home F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n09	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+End F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n10	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Up F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n11	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+shift+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n12	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+shift+Up F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n13	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+ctrl+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n14	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+shift+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n15	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbmod2.n16	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Up F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n17	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n18	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Prior F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n19	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Home F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n20	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+End F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n21	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n22	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Prior F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n23	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Home F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n24	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+End F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n25	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+shift+Up F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n26	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+shift+Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n27	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+shift+Up F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n28	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+ctrl+Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n29	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+shift+Down F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbmod2.n30	CB_IDX=5	CB_ITEMS=40	CB_KEYS=alt+Down F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbset.edit_01	CB_KEYS=Down Down Return F2	CB_STYLE=edit
+cb	cbset.edit_02	CB_KEYS=Down Down Escape F2	CB_STYLE=edit
+cb	cbset.edit_03	CB_KEYS=b shift+a t Escape	CB_STYLE=edit
+cb	cbset.edit_04	CB_KEYS=ctrl+Tab Tab F2	CB_STYLE=edit
+cb	cbset.edit_05	CB_KEYS=Up Home End Prior Next space F2	CB_STYLE=edit
+cb	cbset.edit_06	CB_KEYS=alt+Down F2 F4 F2	CB_STYLE=edit
+cb	cbset.edit_07	CB_KEYS=alt+Up F2	CB_STYLE=edit
+cb	cbset.edit_08	CB_KEYS=F9 F2 F9 Down Return	CB_STYLE=edit
+cb	cbset.edit_09	CB_BTN=1	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbset.edit_10	CB_BTN=1	CB_KEYS=Down Escape	CB_STYLE=edit
+cb	cbset.edit_11	CB_EAT=40	CB_KEYS=Down Down Return F2	CB_STYLE=edit
+cb	cbset.edit_12	CB_EAT=13	CB_KEYS=Down Return F2 Escape	CB_STYLE=edit
+cb	cbset.edit_13	CB_EAT=27	CB_KEYS=Down Escape F2 Return	CB_STYLE=edit
+cb	cbset.edit_14	CB_BTN=1	CB_EAT=13	CB_KEYS=Down Return Escape	CB_STYLE=edit
+cb	cbset.edit_15	CB_EAT=84	CB_KEYS=b t F2	CB_STYLE=edit
+cb	cbset.edit_16	CB_KEYS=shift+Tab F2	CB_STYLE=edit
+cb	cbset.edit_17	CB_KEYS=ctrl+c ctrl+v Delete BackSpace F2	CB_STYLE=edit
+cb	cbset.edit_18	CB_KEYS=Down Down Return Down Up alt+Down Down Return F4 Escape	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbset.list_01	CB_KEYS=Down Down Return F2	CB_STYLE=list
+cb	cbset.list_02	CB_KEYS=Down Down Escape F2	CB_STYLE=list
+cb	cbset.list_03	CB_KEYS=b shift+a t Escape	CB_STYLE=list
+cb	cbset.list_04	CB_KEYS=ctrl+Tab Tab F2	CB_STYLE=list
+cb	cbset.list_05	CB_KEYS=Up Home End Prior Next space F2	CB_STYLE=list
+cb	cbset.list_06	CB_KEYS=alt+Down F2 F4 F2	CB_STYLE=list
+cb	cbset.list_07	CB_KEYS=alt+Up F2	CB_STYLE=list
+cb	cbset.list_08	CB_KEYS=F9 F2 F9 Down Return	CB_STYLE=list
+cb	cbset.list_09	CB_BTN=1	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbset.list_10	CB_BTN=1	CB_KEYS=Down Escape	CB_STYLE=list
+cb	cbset.list_11	CB_EAT=40	CB_KEYS=Down Down Return F2	CB_STYLE=list
+cb	cbset.list_12	CB_EAT=13	CB_KEYS=Down Return F2 Escape	CB_STYLE=list
+cb	cbset.list_13	CB_EAT=27	CB_KEYS=Down Escape F2 Return	CB_STYLE=list
+cb	cbset.list_14	CB_BTN=1	CB_EAT=13	CB_KEYS=Down Return Escape	CB_STYLE=list
+cb	cbset.list_15	CB_EAT=84	CB_KEYS=b t F2	CB_STYLE=list
+cb	cbset.list_16	CB_KEYS=shift+Tab F2	CB_STYLE=list
+cb	cbset.list_17	CB_KEYS=ctrl+c ctrl+v Delete BackSpace F2	CB_STYLE=list
+cb	cbset.list_18	CB_KEYS=Down Down Return Down Up alt+Down Down Return F4 Escape	CB_NOOPEN=1	CB_STYLE=list
+cb	cbstart.sedit_01	CB_IDX=1	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbstart.sedit_02	CB_IDX=1	CB_KEYS=Up Return	CB_STYLE=edit
+cb	cbstart.sedit_03	CB_IDX=1	CB_KEYS=Return	CB_STYLE=edit
+cb	cbstart.sedit_04	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbstart.sedit_05	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Up Up Return	CB_STYLE=edit
+cb	cbstart.sedit_06	CB_IDX=6	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbstart.sedit_07	CB_IDX=3	CB_KEYS=alt+Down Down Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbstart.sedit_08	CB_IDX=-1	CB_KEYS=Down Return	CB_STYLE=edit
+cb	cbstart.sedit_09	CB_IDX=2	CB_KEYS=Down Down Escape F2	CB_STYLE=edit
+cb	cbstart.sedit_10	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Home Return	CB_STYLE=edit
+cb	cbstart.sedit_11	CB_IDX=25	CB_ITEMS=40	CB_KEYS=End Return	CB_STYLE=edit
+cb	cbstart.sedit_12	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next Return	CB_STYLE=edit
+cb	cbstart.sedit_13	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Prior Return	CB_STYLE=edit
+cb	cbstart.sedit_14	CB_IDX=1	CB_KEYS=Down Return F9 Down Return	CB_STYLE=edit
+cb	cbstart.sedit_15	CB_IDX=1	CB_KEYS=Down Escape F9 Down Return	CB_STYLE=edit
+cb	cbstart.sedit_16	CB_IDX=38	CB_ITEMS=40	CB_KEYS=Down Down Down Return	CB_STYLE=edit
+cb	cbstart.sedit_17	CB_IDX=0	CB_ITEMS=40	CB_KEYS=Up Return	CB_STYLE=edit
+cb	cbstart.sedit_18	CB_IDX=30	CB_ITEMS=40	CB_KEYS=F9 F9 Down Return	CB_STYLE=edit
+cb	cbstart.slist_01	CB_IDX=1	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbstart.slist_02	CB_IDX=1	CB_KEYS=Up Return	CB_STYLE=list
+cb	cbstart.slist_03	CB_IDX=1	CB_KEYS=Return	CB_STYLE=list
+cb	cbstart.slist_04	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbstart.slist_05	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Up Up Return	CB_STYLE=list
+cb	cbstart.slist_06	CB_IDX=6	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbstart.slist_07	CB_IDX=3	CB_KEYS=alt+Down Down Return	CB_NOOPEN=1	CB_STYLE=list
+cb	cbstart.slist_08	CB_IDX=-1	CB_KEYS=Down Return	CB_STYLE=list
+cb	cbstart.slist_09	CB_IDX=2	CB_KEYS=Down Down Escape F2	CB_STYLE=list
+cb	cbstart.slist_10	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Home Return	CB_STYLE=list
+cb	cbstart.slist_11	CB_IDX=25	CB_ITEMS=40	CB_KEYS=End Return	CB_STYLE=list
+cb	cbstart.slist_12	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next Return	CB_STYLE=list
+cb	cbstart.slist_13	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Prior Return	CB_STYLE=list
+cb	cbstart.slist_14	CB_IDX=1	CB_KEYS=Down Return F9 Down Return	CB_STYLE=list
+cb	cbstart.slist_15	CB_IDX=1	CB_KEYS=Down Escape F9 Down Return	CB_STYLE=list
+cb	cbstart.slist_16	CB_IDX=38	CB_ITEMS=40	CB_KEYS=Down Down Down Return	CB_STYLE=list
+cb	cbstart.slist_17	CB_IDX=0	CB_ITEMS=40	CB_KEYS=Up Return	CB_STYLE=list
+cb	cbstart.slist_18	CB_IDX=30	CB_ITEMS=40	CB_KEYS=F9 F9 Down Return	CB_STYLE=list
+cb	cbta.a01	CB_IDX=5	CB_KEYS=t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a02	CB_IDX=5	CB_KEYS=t t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a03	CB_IDX=5	CB_KEYS=t h F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a04	CB_IDX=5	CB_KEYS=x F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a05	CB_IDX=5	CB_KEYS=t Return	CB_STYLE=list
+cb	cbta.a06	CB_IDX=5	CB_KEYS=t t Return	CB_STYLE=list
+cb	cbta.a07	CB_IDX=5	CB_KEYS=t h Return	CB_STYLE=list
+cb	cbta.a08	CB_IDX=5	CB_KEYS=t Escape F2	CB_STYLE=list
+cb	cbta.a09	CB_IDX=5	CB_KEYS=x Return	CB_STYLE=list
+cb	cbta.a10	CB_IDX=5	CB_KEYS=s Return	CB_STYLE=list
+cb	cbta.a11	CB_IDX=5	CB_KEYS=s s Return	CB_STYLE=list
+cb	cbta.a12	CB_IDX=5	CB_KEYS=shift+t Return	CB_STYLE=list
+cb	cbta.a13	CB_IDX=5	CB_KEYS=t Return	CB_STYLE=edit
+cb	cbta.a14	CB_IDX=5	CB_KEYS=t t Return	CB_STYLE=edit
+cb	cbta.a15	CB_IDX=5	CB_KEYS=t Escape F2	CB_STYLE=edit
+cb	cbta.a16	CB_IDX=5	CB_ITEMS=40	CB_KEYS=i 3 Return	CB_STYLE=list
+cb	cbta.a17	CB_IDX=5	CB_KEYS=t Down Return	CB_STYLE=list
+cb	cbta.a18	CB_EAT=84	CB_IDX=5	CB_KEYS=t Return	CB_STYLE=list
+cb	cbta.a19	CB_EATCH=116	CB_IDX=5	CB_KEYS=t Return	CB_STYLE=list
+cb	cbta.a20	CB_IDX=5	CB_KEYS=t Return	CB_OD=list	CB_STYLE=list
+cb	cbta.a21	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next Return	CB_STYLE=list
+cb	cbta.a22	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next Next Return	CB_STYLE=list
+cb	cbta.a23	CB_IDX=25	CB_ITEMS=40	CB_KEYS=Prior Return	CB_STYLE=list
+cb	cbta.a24	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next Next Return	CB_STYLE=edit
+cb	cbta.a25	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a26	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a27	CB_IDX=5	CB_KEYS=space Return	CB_STYLE=list
+cb	cbta.a28	CB_IDX=-1	CB_KEYS=t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a29	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Prior F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a30	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Home F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a31	CB_IDX=5	CB_ITEMS=40	CB_KEYS=End F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a32	CB_IDX=5	CB_ITEMS=40	CB_KEYS=Prior F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a33	CB_IDX=5	CB_ITEMS=40	CB_KEYS=ctrl+Home F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a34	CB_GAP=800	CB_IDX=5	CB_KEYS=t t Return	CB_STYLE=list
+cb	cbta.a35	CB_GAP=800	CB_IDX=5	CB_KEYS=s s F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a36	CB_GAP=100	CB_IDX=5	CB_KEYS=t h F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a37	CB_GAP=800	CB_IDX=5	CB_KEYS=t h F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a38	CB_GAP=100	CB_IDX=5	CB_ITEMS=40	CB_KEYS=i i i F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a39	CB_GAP=100	CB_IDX=38	CB_ITEMS=40	CB_KEYS=i i i Return	CB_STYLE=list
+cb	cbta.a40	CB_IDX=-1	CB_KEYS=t Return	CB_STYLE=list
+cb	cbta.a41	CB_IDX=5	CB_KEYS=f Return f Return	CB_SORT=1	CB_STYLE=list
+cb	cbta.a42	CB_IDX=5	CB_KEYS=ctrl+t alt+t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a43	CB_IDX=5	CB_KEYS=t Up Return	CB_STYLE=list
+cb	cbta.a44	CB_IDX=-1	CB_KEYS=t h Return	CB_STYLE=edit
+cb	cbta.a45	CB_EAT=84	CB_IDX=5	CB_KEYS=t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a46	CB_EATCH=116	CB_IDX=5	CB_KEYS=t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a47	CB_IDX=5	CB_KEYS=t F2	CB_NOOPEN=1	CB_OD=list	CB_STYLE=list
+cb	cbta.a48	CB_GAP=100	CB_IDX=5	CB_ITEMS=40	CB_KEYS=1 2 Return	CB_STYLE=list
+cb	cbta.a49	CB_IDX=2	CB_ITEMS=3	CB_KEYS=Next Prior F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a50	CB_IDX=5	CB_ITEMS=40	CB_KEYS=shift+Next ctrl+Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a51	CB_IDX=2	CB_KEYS=Next Delete BackSpace F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a52	CB_IDX=2	CB_KEYS=Down Delete BackSpace F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a53	CB_IDX=2	CB_KEYS=Down Return Delete BackSpace F2	CB_STYLE=edit
+cb	cbta.a54	CB_IDX=2	CB_KEYS=Down Return x F2	CB_STYLE=edit
+cb	cbta.a55	CB_IDX=2	CB_KEYS=Up x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a56	CB_IDX=5	CB_KEYS=t Return BackSpace F2	CB_STYLE=edit
+cb	cbta.a57	CB_EATU8=t	CB_IDX=5	CB_KEYS=t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a58	CB_EATU8=t	CB_IDX=5	CB_KEYS=t Return	CB_STYLE=list
+cb	cbta.a59	CB_ADD=ắbc	CB_IDX=5	CB_KEYS=U1EAF F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a60	CB_ADD=ắbc	CB_IDX=5	CB_KEYS=U1EAF Return	CB_STYLE=list
+cb	cbta.a61	CB_ADD=aardvark,aachen	CB_GAP=100	CB_IDX=7	CB_KEYS=a a F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a62	CB_ADD=aardvark,aachen	CB_GAP=100	CB_IDX=7	CB_KEYS=a a Return	CB_STYLE=list
+cb	cbta.a63	CB_IDX=6	CB_KEYS=End x Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a64	CB_IDX=2	CB_KEYS=End x Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a65	CB_IDX=6	CB_KEYS=End x Down F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a66	CB_IDX=2	CB_KEYS=End x Prior F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a67	CB_AUTO=1	CB_IDX=2	CB_KEYS=Next F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a68	CB_AUTO=1	CB_IDX=2	CB_KEYS=Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbta.a69	CB_AUTO=1	CB_IDX=2	CB_KEYS=Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a70	CB_AUTO=1	CB_IDX=5	CB_KEYS=t F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a71	CB_ADD=aardvark,aachen,aaa	CB_GAP=100	CB_IDX=7	CB_KEYS=a a a F2	CB_NOOPEN=1	CB_STYLE=list
+cb	cbta.a72	CB_IDX=2	CB_KEYS=ctrl+a x Next F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	cbx.xedit_1	CB_KEYS=Down Down space F2 Return	CB_STYLE=edit
+cb	cbx.xedit_2	CB_EATCH=32	CB_KEYS=Down Down space F2 Return	CB_STYLE=edit
+cb	cbx.xedit_3	CB_AUTO=1	CB_KEYS=Down Down Return	CB_STYLE=edit
+cb	cbx.xedit_4	CB_KEYS=Down Return F2	CB_PUMP=1	CB_STYLE=edit
+cb	cbx.xedit_5	CB_KEYS=Down Down Return F2 Escape	CB_REOPEN=1	CB_STYLE=edit
+cb	cbx.xedit_6	CB_KEYS=Down Escape F2	CB_PUMP=1	CB_STYLE=edit
+cb	cbx.xlist_1	CB_KEYS=Down Down space F2 Return	CB_STYLE=list
+cb	cbx.xlist_2	CB_EATCH=32	CB_KEYS=Down Down space F2 Return	CB_STYLE=list
+cb	cbx.xlist_3	CB_AUTO=1	CB_KEYS=Down Down Return	CB_STYLE=list
+cb	cbx.xlist_4	CB_KEYS=Down Return F2	CB_PUMP=1	CB_STYLE=list
+cb	cbx.xlist_5	CB_KEYS=Down Down Return F2 Escape	CB_REOPEN=1	CB_STYLE=list
+cb	cbx.xlist_6	CB_KEYS=Down Escape F2	CB_PUMP=1	CB_STYLE=list
+cb	f4.fe01	CB_KEYS=F4 Down Return F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe02	CB_KEYS=F4 F4 F4 Escape	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe03	CB_KEYS=shift+F4 Escape	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe04	CB_KEYS=ctrl+F4 Escape	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe05	CB_KEYS=alt+F4 Escape	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe06	CB_EAT=115	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe07	CB_EMPTY=1	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe08	CB_KEYS=F4 F2	CB_STYLE=edit
+cb	f4.fe09	CB_KEYS=shift+F4 F2	CB_STYLE=edit
+cb	f4.fe10	CB_KEYS=ctrl+F4 F2	CB_STYLE=edit
+cb	f4.fe11	CB_KEYS=alt+F4 F2	CB_STYLE=edit
+cb	f4.fe12	CB_KEYS=Down F4 F2	CB_STYLE=edit
+cb	f4.fe13	CB_EAT=115	CB_KEYS=F4 F2	CB_STYLE=edit
+cb	f4.fe14	CB_AUTO=1	CB_KEYS=F4 F4	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe15	CB_KEYS=F4 Down Return	CB_NOOPEN=1	CB_OD=edit	CB_STYLE=edit
+cb	f4.fe16	CB_BTN=1	CB_KEYS=F4 Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe17	CB_BTN=1	CB_KEYS=F4 Escape F4 Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe18	CB_DDACT=close	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe19	CB_DDACT=free	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe20	CB_DDACT=style	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe21	CB_IDX=30	CB_ITEMS=40	CB_KEYS=F4 Down Down Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe22	CB_KEYS=End x F4 F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe23	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_RO=1	CB_STYLE=edit
+cb	f4.fe24	CB_KEYS=alt+Down F4 F2 F4 alt+Down F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe25	CB_EMPTY=1	CB_KEYS=alt+Down F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe26	CB_KEYS=super+F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe27	CB_KEYS=F4 Tab	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe28	CB_KEYS=F4 Down Down F4 F2 F4 Return	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe29	CB_CUACT=free	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe30	CB_CUACT=style	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fe31	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_PUMP=1	CB_STYLE=edit
+cb	f4.fe32	CB_KEYS=F4 x F2	CB_NOOPEN=1	CB_STYLE=edit
+cb	f4.fl01	CB_KEYS=F4 Down Return F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl02	CB_KEYS=F4 F4 F4 Escape	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl03	CB_KEYS=shift+F4 Escape	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl04	CB_KEYS=ctrl+F4 Escape	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl05	CB_KEYS=alt+F4 Escape	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl06	CB_EAT=115	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl07	CB_EMPTY=1	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl08	CB_KEYS=F4 F2	CB_STYLE=list
+cb	f4.fl09	CB_KEYS=shift+F4 F2	CB_STYLE=list
+cb	f4.fl10	CB_KEYS=ctrl+F4 F2	CB_STYLE=list
+cb	f4.fl11	CB_KEYS=alt+F4 F2	CB_STYLE=list
+cb	f4.fl12	CB_KEYS=Down F4 F2	CB_STYLE=list
+cb	f4.fl13	CB_EAT=115	CB_KEYS=F4 F2	CB_STYLE=list
+cb	f4.fl14	CB_AUTO=1	CB_KEYS=F4 F4	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl15	CB_KEYS=F4 Down Return	CB_NOOPEN=1	CB_OD=list	CB_STYLE=list
+cb	f4.fl16	CB_BTN=1	CB_KEYS=F4 Return	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl17	CB_BTN=1	CB_KEYS=F4 Escape F4 Return	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl18	CB_DDACT=close	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl19	CB_DDACT=free	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl20	CB_DDACT=style	CB_KEYS=F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl21	CB_IDX=30	CB_ITEMS=40	CB_KEYS=F4 Down Down Return	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl22	CB_KEYS=End x F4 F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl23	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_RO=1	CB_STYLE=list
+cb	f4.fl24	CB_KEYS=alt+Down F4 F2 F4 alt+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl25	CB_EMPTY=1	CB_KEYS=alt+Down F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl26	CB_KEYS=super+F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl27	CB_KEYS=F4 Tab	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl28	CB_KEYS=F4 Down Down F4 F2 F4 Return	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl29	CB_CUACT=free	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl30	CB_CUACT=style	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_STYLE=list
+cb	f4.fl31	CB_KEYS=F4 F4 F2	CB_NOOPEN=1	CB_PUMP=1	CB_STYLE=list
+cb	f4.fl32	CB_KEYS=F4 x F2	CB_NOOPEN=1	CB_STYLE=list
+cu	cu.uc01	CU_KIND=combo	CU_STEPS=k=End k=x k=ctrl+z k=ctrl+z k=ctrl+z
+cu	cu.uc02	CU_KIND=combo	CU_STEPS=t=hello k=x k=ctrl+z k=ctrl+z
+cu	cu.uc03	CU_KIND=combo	CU_STEPS=k=ctrl+a k=ctrl+c k=End k=ctrl+v k=ctrl+z k=ctrl+z
+cu	cu.uc04	CU_KIND=combo	CU_STEPS=k=End k=x t=new k=ctrl+z k=ctrl+z
+cu	cu.uc05	CU_KIND=combo	CU_STEPS=k=End k=x k=y k=ctrl+z k=ctrl+shift+z k=ctrl+z k=ctrl+shift+z
+cu	cu.uc06	CU_KIND=combo	CU_STEPS=k=End k=x t= k=ctrl+z k=y k=ctrl+z
+cu	cu.uc07	CU_KIND=combo	CU_STEPS=k=End k=BackSpace k=ctrl+z k=ctrl+z
+cu	cu.uc08	CU_KIND=combo	CU_STEPS=k=ctrl+a k=x k=ctrl+z k=ctrl+z k=ctrl+z
+cu	cu.uc09	CU_KIND=combo	CU_STEPS=k=ctrl+a k=Delete k=ctrl+z k=ctrl+z
+cu	cu.uc10	CU_KIND=combo	CU_STEPS=k=End p=ZZ k=ctrl+z k=ctrl+z
+cu	cu.uc11	CU_KIND=combo	CU_OC=bang	CU_STEPS=k=End k=x k=ctrl+z k=y
+cu	cu.uc12	CU_KIND=combo	CU_OC=low	CU_STEPS=k=End k=X k=ctrl+z k=ctrl+z
+cu	cu.uc13	CU_KIND=combo	CU_MAX=4	CU_STEPS=k=End k=x k=ctrl+z k=ctrl+z k=q
+cu	cu.uc14	CU_KIND=combo	CU_STEPS=s=1,1 k=x k=ctrl+z k=ctrl+z
+cu	cu.uc15	CU_KIND=combo	CU_STEPS=k=End k=x t=abcx k=ctrl+z k=ctrl+z
+cu	cu.ue01	CU_KIND=edit	CU_STEPS=k=End k=x k=ctrl+z k=ctrl+z k=ctrl+z
+cu	cu.ue02	CU_KIND=edit	CU_STEPS=t=hello k=x k=ctrl+z k=ctrl+z
+cu	cu.ue03	CU_KIND=edit	CU_STEPS=k=ctrl+a k=ctrl+c k=End k=ctrl+v k=ctrl+z k=ctrl+z
+cu	cu.ue04	CU_KIND=edit	CU_STEPS=k=End k=x t=new k=ctrl+z k=ctrl+z
+cu	cu.ue05	CU_KIND=edit	CU_STEPS=k=End k=x k=y k=ctrl+z k=ctrl+shift+z k=ctrl+z k=ctrl+shift+z
+cu	cu.ue06	CU_KIND=edit	CU_STEPS=k=End k=x t= k=ctrl+z k=y k=ctrl+z
+cu	cu.ue07	CU_KIND=edit	CU_STEPS=k=End k=BackSpace k=ctrl+z k=ctrl+z
+cu	cu.ue08	CU_KIND=edit	CU_STEPS=k=ctrl+a k=x k=ctrl+z k=ctrl+z k=ctrl+z
+cu	cu.ue09	CU_KIND=edit	CU_STEPS=k=ctrl+a k=Delete k=ctrl+z k=ctrl+z
+cu	cu.ue10	CU_KIND=edit	CU_STEPS=k=End p=ZZ k=ctrl+z k=ctrl+z
+cu	cu.ue11	CU_KIND=edit	CU_OC=bang	CU_STEPS=k=End k=x k=ctrl+z k=y
+cu	cu.ue12	CU_KIND=edit	CU_OC=low	CU_STEPS=k=End k=X k=ctrl+z k=ctrl+z
+cu	cu.ue13	CU_KIND=edit	CU_MAX=4	CU_STEPS=k=End k=x k=ctrl+z k=ctrl+z k=q
+cu	cu.ue14	CU_KIND=edit	CU_STEPS=s=1,1 k=x k=ctrl+z k=ctrl+z
+cu	cu.ue15	CU_KIND=edit	CU_STEPS=k=End k=x t=abcx k=ctrl+z k=ctrl+z
+cu	cu.ui01	CU_KIND=combo	CU_STEPS=i=2 k=End k=x k=ctrl+z k=ctrl+z
+cu	cu.ui02	CU_KIND=combo	CU_STEPS=k=End k=x i=2 k=ctrl+z k=ctrl+z
+cu	cu.ui03	CU_KIND=combo	CU_STEPS=i=2 k=x i=-1 k=ctrl+z k=y k=ctrl+z
+cu	cu.ui04	CU_KIND=combo	CU_STEPS=k=Down k=x k=ctrl+z k=ctrl+z
+cu	cu.ui05	CU_KIND=combo	CU_STEPS=k=Down k=Down k=ctrl+z k=ctrl+z
+cu	cu.ui06	CU_KIND=combo	CU_STEPS=d k=Down k=Down k=Return k=End k=x k=ctrl+z k=ctrl+z
+cu	cu.ui07	CU_KIND=combo	CU_STEPS=d k=Down k=Escape k=End k=x k=ctrl+z k=ctrl+z
+cu	cu.ui08	CU_AC=1	CU_KIND=combo	CU_STEPS=k=ctrl+a k=a k=l k=ctrl+z k=ctrl+z k=ctrl+z
+cu	cu.ui09	CU_KIND=combo	CU_STEPS=k=End k=x k=ctrl+z k=ctrl+z	CU_UP=1
+cu	cu.ui10	CU_IDX=2	CU_KIND=combo	CU_STEPS=k=End k=x k=ctrl+z k=ctrl+z
+cu	cu.ui11	CU_KIND=od	CU_STEPS=y=0 k=End k=x k=ctrl+z k=ctrl+z
+cu	cu.ui12	CU_KIND=combo	CU_STEPS=i=2 k=End k=x i=2 k=ctrl+z k=ctrl+z
+cu	cu.ui13	CU_KIND=combo	CU_STEPS=k=Down k=ctrl+z k=x k=ctrl+z k=ctrl+shift+z
+cu	cu.ui14	CU_KIND=combo	CU_STEPS=k=End k=x c k=ctrl+z k=ctrl+z
+pc2	pcset.01	PC_KEYS=Right Right Right Right Right
+pc2	pcset.02	PC_KEYS=Left Left
+pc2	pcset.03	PC_KEYS=Tab
+pc2	pcset.04	PC_KEYS=shift+Tab
+pc2	pcset.05	PC_KEYS=Down Down
+pc2	pcset.06	PC_KEYS=Up
+pc2	pcset.07	PC_KEYS=End Home
+pc2	pcset.08	PC_KEYS=ctrl+Next ctrl+Next ctrl+Prior
+pc2	pcset.09	PC_KEYS=Right F2 Tab
+pc2	pcset.10	PC_FOCUS=e0	PC_KEYS=ctrl+Next ctrl+Prior Right Left
+pc2	pcset.11	PC_KEYS=Down Down Up Right Left	PC_POS=left
+pc2	pcset.12	PC_KEYS=Right Right Left	PC_POS=bottom
+pc2	pcset.13	PC_KEYS=Right Left	PC_REFUSE=1
+pc2	pcset.14	PC_EMPTY=1	PC_KEYS=Right Right Right
+pc2	pcset.15	PC_DIS=1	PC_KEYS=Right Right Left
+pc2	pcset.16	PC_KEYS=Left Right Right	PC_PAGE=3
+pc2	pcset.17	PC_KEYS=space Return a ctrl+Right alt+Right shift+Right
+pc2	pcset.18	PC_FOCUS=b0	PC_KEYS=Right Right
+pc2	pcset.19	PC_FOCUS=btn	PC_KEYS=Tab Tab Tab Tab shift+Tab shift+Tab
+pc2	pcset.20	PC_FOCUS=b0	PC_KEYS=Down Right Up Left
+pc2	pcset.21	PC_KEYS=shift+Right F2 shift+Left
+pc2	pcset.22	PC_KEYS=alt+Right F2 alt+Left
+pc2	pcset.23	PC_KEYS=ctrl+Left ctrl+Right ctrl+Left	PC_PAGE=2
+pc2	pcset.24	PC_KEYS=Left Right Right	PC_PAGE=1	PC_POS=right
+pc2	pcset.25	PC_KEYS=Right	PC_PAGE=3
+pc2	pcset.26	PC_KEYS=space a shift+a 1 period shift+space Return Escape BackSpace Delete Tab	PC_KP=1
+pc2	pcset.27	PC_EATKD=65	PC_KEYS=a space b	PC_KP=1
+pc2	pcset.28	PC_KEYS=ctrl+a alt+a F2 KP_1 minus	PC_KP=1
+pc2	pcset.29	PC_FOCUS=e0	PC_KEYS=a Right b space c	PC_KP=1
+pc2	pcset.30	PC_FOCUS=b0	PC_KEYS=a space Right b	PC_KP=1
+pc2	pcset.31	PC_ACC=1	PC_KEYS=g x alt+z alt+g q	PC_KP=1
+pc2	pcset.32	PC_KEYS=space Right space shift+space	PC_KP=1	PC_POS=left
+pc2	pcset.33	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+z alt+x alt+g
+pc2	pcset.34	PC_ACC=1	PC_FOCUS=outer	PC_KEYS=alt+z alt+x
+pc2	pcset.35	PC_ACC=1	PC_FOCUS=btn	PC_KEYS=alt+x alt+z alt+x
+pc2	pcset.36	PC_ACC=1	PC_KEYS=alt+x alt+x Right
+pc2	pcset.37	PC_ACC=1	PC_KEYS=alt+z	PC_REFUSE=1
+pc2	pcset.38	PC_KEYS=dead_acute e dead_acute space	PC_KP=1
+pc2	pcset.39	PC_FOCUS=btn	PC_KEYS=dead_acute e	PC_KP=1
+pc2	pcset.40	PC_ACC=1	PC_FOCUS=memo	PC_KEYS=alt+z x z
+pc2	pcset.41	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab3
+pc2	pcset.42	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcset.43	PC_ENTER=1	PC_KEYS=tab1 tab2
+pc2	pcset.44	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=pg2 pg0
+pc2	pcset.45	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=pg2 pg1
+pc2	pcset.46	PC_ACC=1	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=alt+x alt+c alt+x
+pc2	pcset.47	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=tab1 tab0 tab1
+pc2	pcset.48	PC_ACC=1	PC_DIS=1	PC_FOCUS=e0	PC_KEYS=alt+x alt+z
+pc2	pcset.49	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=ctrl+Tab ctrl+Tab ctrl+shift+Tab
+pc2	pcset.50	PC_ACC=1	PC_ENTER=1	PC_KEYS=pg2 alt+x
+pc2	pcset.51	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+x Tab shift+Tab shift+Tab
+pc2	pcset.52	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+shift+x alt+ctrl+z
+pc2	pcset.53	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+shift+g alt+ctrl+g
+pc2	pcset.54	PC_ACC=1	PC_KEYS=alt+shift+x alt+shift+g
+pc2	pcset.55	PC_ACC=1	PC_FOCUS=btn	PC_KEYS=x z
+pc2	pcset.56	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+X
+pc2	pcx.x01	PC_COMBO=list	PC_FOCUS=cb0	PC_KEYS=ctrl+Next ctrl+Prior
+pc2	pcx.x02	PC_COMBO=edit	PC_FOCUS=cb0	PC_KEYS=ctrl+Next ctrl+Prior
+pc2	pcx.x03	PC_COMBO=list	PC_FOCUS=cb0	PC_KEYS=ctrl+Tab ctrl+shift+Tab
+pc2	pcx.x04	PC_COMBO=list	PC_FOCUS=cb0	PC_KEYS=Next Prior shift+Next alt+Up
+pc2	pcx.x05	PC_COMBO=edit	PC_FOCUS=cb0	PC_KEYS=Next Prior shift+Next alt+Up
+pc2	pcx.x06	PC_COMBO=list	PC_FOCUS=cb0	PC_KEYS=ctrl+Home ctrl+End
+pc2	pcx.x10	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab0
+pc2	pcx.x11	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab0
+pc2	pcx.x12	PC_ENTER=1	PC_KEYS=tab0
+pc2	pcx.x13	PC_EMPTY=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab2 tab0
+pc2	pcx.x14	PC_EMPTY=1	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab2 tab0
+pc2	pcx.x15	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1	PC_REFUSE=1
+pc2	pcx.x16	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1	PC_REFUSE=1
+pc2	pcx.x17	PC_FOCUS=e0	PC_KEYS=tab1 x Tab y
+pc2	pcx.x18	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 Right Left
+pc2	pcx.x19	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_OFF=page
+pc2	pcx.x20	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=tab1 tab1 tab1
+pc2	pcx.x21	PC_ENTER=1	PC_FOCUS=memo	PC_KEYS=tab1 tab2
+pc2	pcx.x22	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab3	PC_POS=left
+pc2	pcx.x30	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=pg2 pg0
+pc2	pcx.x31	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=pg2 pg0
+pc2	pcx.x32	PC_ENTER=1	PC_KEYS=pg2 pg0
+pc2	pcx.x33	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=pg2 pg0	PC_NOTABS=1
+pc2	pcx.x34	PC_EMPTY=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=pg2 pg3
+pc2	pcx.x35	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=pg1 pg2	PC_OFF=page
+pc2	pcx.x36	PC_FOCUS=e0	PC_KEYS=pg2 x Tab y
+pc2	pcx.x40	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+h alt+shift+h alt+ctrl+h
+pc2	pcx.x41	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+l
+pc2	pcx.x42	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+l
+pc2	pcx.x43	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+ctrl+l
+pc2	pcx.x44	PC_ACC=1	PC_FOCUS=btn	PC_KEYS=alt+g alt+shift+g alt+ctrl+g alt+ctrl+shift+g
+pc2	pcx.x45	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+ctrl+x alt+ctrl+shift+z
+pc2	pcy.y01	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+h alt+h
+pc2	pcy.y02	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+r
+pc2	pcy.y03	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+t alt+t
+pc2	pcy.y04	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+h
+pc2	pcy.y05	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+r
+pc2	pcy.y06	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+t
+pc2	pcy.y07	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+g
+pc2	pcy.y08	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+l
+pc2	pcy.y09	PC_ACC=1	PC_CHK=1	PC_FOCUS=btn	PC_KEYS=alt+g alt+h alt+r alt+t alt+l
+pc2	pcy.y10	PC_ACC=1	PC_CHK=1	PC_FOCUS=memo	PC_KEYS=alt+h alt+g
+pc2	pcy.y11	PC_ACC=1	PC_CHK=1	PC_FOCUS=memo	PC_KEYS=alt+shift+h alt+shift+g
+pc2	pcy.y12	PC_ACC=1	PC_CHK=1	PC_KEYS=alt+h alt+shift+g
+pc2	pcy.y13	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+x alt+shift+z
+pc2	pcy.y14	PC_ACC=1	PC_CHK=1	PC_EATKD=72	PC_FOCUS=e0	PC_KEYS=alt+h
+pc2	pcy.y15	PC_ACC=1	PC_CHK=1	PC_EATKD=72	PC_FOCUS=e0	PC_KEYS=alt+shift+h
+pc2	pcy.y16	PC_ACC=1	PC_CHK=1	PC_EATKD=71	PC_FOCUS=e0	PC_KEYS=alt+shift+g
+pc2	pcy.y17	PC_ACC=1	PC_CHK=1	PC_EATKD=71	PC_FOCUS=e0	PC_KEYS=alt+g
+pc2	pcy.y18	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+ctrl+h alt+ctrl+shift+h
+pc2	pcy.y19	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+q alt+shift+q
+pc2	pcy.y20	PC_FOCUS=outer	PC_KEYS=End ctrl+Home x
+pc2	pcy.y21	PC_FOCUS=outer	PC_KEYS=Home ctrl+End x
+pc2	pcy.y22	PC_FOCUS=outer	PC_KEYS=End ctrl+shift+Home x
+pc2	pcy.y30	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=pg2
+pc2	pcy.y31	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=tab1
+pc2	pcy.y32	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=ctrl+Next
+pc2	pcy.y33	PC_ACC=1	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=alt+x
+pc2	pcy.y34	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=Tab
+pc2	pcy.y35	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=pg2 pg0	PC_NOTABS=1
+pc2	pcy.y36	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=ctrl+Next ctrl+Next	PC_NOTABS=1
+pc2	pcy.y37	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=pg2 pg0	PC_NOTABS=1
+pc2	pcy.y38	PC_ENTER=1	PC_EXITHIDE=1	PC_FOCUS=e0	PC_KEYS=pg2	PC_NOTABS=1
+pc2	pcy.y39	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=alt+h alt+r
+pc2	pcy.y40	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+g alt+g alt+g
+pc2	pcy.y41	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+shift+g alt+shift+g
+pc2	pcy.y42	PC_ACC=1	PC_CHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+g alt+g	PC_MENU=1
+pc2	pcy.y43	PC_ACC=1	PC_CHK=1	PC_COMBO=edit	PC_FOCUS=cb0	PC_KEYS=alt+shift+h alt+shift+g alt+h
+pc2	pcy.y44	PC_ACC=1	PC_CHK=1	PC_COMBO=list	PC_FOCUS=cb0	PC_KEYS=alt+shift+h alt+shift+g
+pc2	pcy.y45	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=alt+shift+h alt+shift+r alt+shift+t	PC_KP=1
+pc2	pcy.y46	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=alt+h alt+shift+h
+pc2	pcy.y47	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab2 tab1 tab2
+pc2	pcy.y48	PC_ACC=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 alt+shift+g tab0
+pc2	pcy.y49	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2 tab1	PC_TABORD=1
+pc2	pcy.y50	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_TABORD=1
+pc2	pcy.y51	PC_ENTER=1	PC_KEYS=tab1 tab2	PC_TABORD=1
+pc2	pcy.y52	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_EXITRECCHK=1	PC_FOCUS=e0	PC_KEYS=alt+h alt+h
+pc2	pcy.y53	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_EXITRECCHK=1	PC_FOCUS=e0	PC_KEYS=alt+r
+pc2	pcy.y54	PC_ENTER=1	PC_EXITRECREATE=1	PC_FOCUS=e0	PC_KEYS=pg2 pg0	PC_NOTABS=1
+pc2	pcy.y55	PC_ENTER=1	PC_FOCUS=b0	PC_KEYS=pg2 pg1 pg3	PC_NOTABS=1	PC_TABORD=1
+pc2	pcy.y56	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_EXITRECCHK=1	PC_FOCUS=e0	PC_KEYS=alt+shift+h
+pc2	pcy.y57	PC_CHGINGREC=1	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1
+pc2	pcy.y58	PC_CHGINGREC=1	PC_ENTER=1	PC_KEYS=ctrl+Next
+pc2	pcy.y59	PC_CHGINGREC=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1
+pc2	pcy.y60	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_EXITDIS=1	PC_FOCUS=e0	PC_KEYS=alt+h
+pc2	pcy.y61	PC_ACC=1	PC_CHK=1	PC_ENTER=1	PC_EXITHIDECHK=1	PC_FOCUS=e0	PC_KEYS=alt+h
+pc2	pcz.z01	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+g alt+g alt+g
+pc2	pcz.z02	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+x alt+g alt+g
+pc2	pcz.z03	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+h alt+g alt+h alt+g
+pc2	pcz.z04	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+shift+g alt+shift+g
+pc2	pcz.z05	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_EATKD=71	PC_FOCUS=e0	PC_KEYS=alt+shift+g
+pc2	pcz.z06	PC_ACC=1	PC_CHK=1	PC_DUP=1	PC_FOCUS=e0	PC_KEYS=alt+shift+g alt+g	PC_MENU=1
+pc2	pcz.z10	PC_ACT=changing:free1	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z11	PC_ACT=changing:free1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z12	PC_ACT=change:free1	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z13	PC_ACT=change:free1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z14	PC_ACT=exit:free1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z15	PC_ACT=change:hide1	PC_ENTER=1	PC_KEYS=tab1 tab2
+pc2	pcz.z16	PC_ACT=change:free1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=ctrl+Next ctrl+Next
+pc2	pcz.z17	PC_ACT=change:recreate	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z18	PC_ACT=change:recreate	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z19	PC_ACT=change:recreate	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=ctrl+Next ctrl+Next
+pc2	pcz.z20	PC_ACT=changing:recreate	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1	PC_REFUSE=1
+pc2	pcz.z21	PC_ACT=changing:recreate	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1	PC_REFUSE=1
+pc2	pcz.z22	PC_ACT=changing:release	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1	PC_REFUSE=1
+pc2	pcz.z23	PC_ACT=changing:release	PC_ENTER=1	PC_KEYS=ctrl+Next	PC_REFUSE=1
+pc2	pcz.z24	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_REFUSE=1
+pc2	pcz.z25	PC_ACT=change:release	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1
+pc2	pcz.z26	PC_ACT=change:go3	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z27	PC_ACT=change:go3	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z28	PC_ACT=changing:go3	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z29	PC_ACT=change:go3	PC_ENTER=1	PC_FOCUS=pc	PC_KEYS=ctrl+Next ctrl+Next
+pc2	pcz.z30	PC_ACT=changing:pm	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z31	PC_ACT=changing:pm	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z32	PC_ACT=changing:pm	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2	PC_TABORD=1
+pc2	pcz.z33	PC_ACT=changing:pm	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_TABORD=1
+pc2	pcz.z34	PC_ACT=change:pm	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z35	PC_ACT=exit:pm	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z36	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=clk:btn	PC_MODAL=1
+pc2	pcz.z37	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=clk:btn	PC_MODAL=1	PC_TABORD=1
+pc2	pcz.z38	PC_ACT=changing:pm	PC_ENTER=1	PC_FOCUS=pc	PC_KEYS=tab1 tab2
+pc2	pcz.z40	PC_ENTER=1	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+k
+pc2	pcz.z41	PC_ENTER=1	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+shift+k
+pc2	pcz.z42	PC_ENTER=1	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+s
+pc2	pcz.z43	PC_ENTER=1	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+shift+s
+pc2	pcz.z44	PC_CHK=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=alt+shift+l alt+l
+pc2	pcz.z45	PC_FOCUS=e0	PC_KEYS=alt+Eacute	PC_NONASC=1
+pc2	pcz.z46	PC_FOCUS=e0	PC_KEYS=alt+eacute	PC_NONASC=1
+pc2	pcz.z47	PC_FOCUS=e0	PC_KEYS=alt+shift+eacute	PC_NONASC=1
+pc2	pcz.z50	PC_ACT=exit:recreate	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=Tab
+pc2	pcz.z51	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=Tab
+pc2	pcz.z52	PC_ACT=changing:pm	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_MOUSE=1
+pc2	pcz.z53	PC_ACT=changing:modal0	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_MOUSE=1
+pc2	pcz.z54	PC_ACT=change:modal0	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2	PC_MOUSE=1
+pc2	pcz.z55	PC_ACT=changing:modal0	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_MOUSE=1	PC_REFUSE=1
+pc2	pcz.z56	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_MOUSE=1
+pc2	pcz.z60	PC_FOCUS=e0	PC_KEYS=alt+odiaeresis alt+shift+odiaeresis	PC_UML=1	PC_XKB=de
+pc2	pcz.z61	PC_FOCUS=btn	PC_KEYS=alt+shift+odiaeresis	PC_UML=1	PC_XKB=de
+pc2	pcz.z62	PC_FOCUS=e0	PC_KEYS=alt+adiaeresis alt+shift+adiaeresis	PC_UMLCHK=1	PC_XKB=de
+pc2	pcz.z63	PC_FOCUS=e0	PC_KEYS=alt+shift+odiaeresis	PC_XKB=de
+pc2	pcz.z64	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+s alt+shift+s	PC_SDUP=&Sdup
+pc2	pcz.z65	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+k alt+shift+k	PC_SDUP=&Kdup
+pc2	pcz.z66	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+x alt+shift+x	PC_SDUP=&Xdup
+pc2	pcz.z67	PC_ENTER=1	PC_FOCUS=memo	PC_GB=1	PC_KEYS=alt+s x
+pc2	pcz.z68	PC_EATKD=83	PC_FOCUS=btn	PC_GB=1	PC_KEYS=alt+s
+pc2	pcz.z70	PC_ACT=change:free0	PC_ENTER=1	PC_FOCUS=e2	PC_KEYS=tab1 tab3	PC_PAGE=2
+pc2	pcz.z71	PC_ACT=change:free0	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab2 tab1
+pc2	pcz.z72	PC_ACT=changing:free0	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab3	PC_PAGE=2
+pc2	pcz.z73	PC_CHK=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=alt+l x
+pc2	pcz.z74	PC_ENTER=1	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+s x
+pc2	pcz.z75	PC_ENTER=1	PC_FOCUS=btn	PC_GB=1	PC_KEYS=alt+s x y
+pc2	pcz.z76	PC_CHK=1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=alt+shift+l x
+pc2	pcz.z80	PC_ACT=changing:retab1	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z81	PC_ACT=changing:retab1	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2
+pc2	pcz.z82	PC_ACT=change:retab1	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab2
+pc2	pcz.z83	PC_ACT=change:xgo3	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab1
+pc2	pcz.z84	PC_ACT=change:xgo3	PC_ENTER=1	PC_FOCUS=btn	PC_KEYS=tab1 tab1
+pc2	pcz.z85	PC_ACT=changing:tmf0	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_MOUSE=1
+pc2	pcz.z86	PC_ACT=change:tmf0	PC_ENTER=1	PC_FOCUS=e0	PC_KEYS=tab1 tab2	PC_MOUSE=1
+pc2	pcz.z87	PC_ACC=1	PC_FOCUS=e0	PC_KEYS=alt+x alt+x alt+x alt+x	PC_SDUP2=&Xtwo	PC_SDUP=&Xdup
+pc2	pcz.z88	PC_FOCUS=e0	PC_GB=1	PC_KEYS=alt+s alt+s alt+s alt+s	PC_SDUP2=&Stwo	PC_SDUP=&Sdup
+lb	lb.lcheck-01	LB_KIND=check	LB_STEPS=i=5 k=Down k=Down
+lb	lb.lcheck-02	LB_KIND=check	LB_STEPS=k=Down k=Down i=8 k=Down k=Up
+lb	lb.lcheck-03	LB_KIND=check	LB_STEPS=k=Down i=3 k=Up
+lb	lb.lcheck-04	LB_KIND=check	LB_STEPS=k=Down i=20 k=Down k=Down
+lb	lb.lcheck-05	LB_KIND=check	LB_STEPS=k=End i=2 k=Down
+lb	lb.lcheck-06	LB_KIND=check	LB_STEPS=m=2 i=4 k=Down
+lb	lb.lcheck-07	LB_KIND=check	LB_STEPS=m=2 i=4 k=space k=Down
+lb	lb.lcheck-08	LB_KIND=check	LB_STEPS=m=2 i=10 k=Next
+lb	lb.lcheck-09	LB_KIND=check	LB_STEPS=m=2 i=20 k=Prior
+lb	lb.lcheck-10	LB_KIND=check	LB_STEPS=m=2 i=-1 k=Down k=Down
+lb	lb.lcheck-11	LB_KIND=check	LB_STEPS=m=2 i=-1 k=Up
+lb	lb.lcheck-12	LB_KIND=check	LB_STEPS=m=2 e i=20 l k=Down
+lb	lb.lcheck-13	LB_KIND=check	LB_STEPS=m=2 e i=4 k=shift+Tab k=Down
+lb	lb.lcheck-14	LB_KIND=check	LB_STEPS=m=2 r i=4 k=Down
+lb	lb.lcheck-15	LB_KIND=check	LB_STEPS=m=2 r k=Down
+lb	lb.lcheck-16	LB_KIND=check	LB_STEPS=m=2 s=4 k=Down
+lb	lb.lcheck-17	LB_KIND=check	LB_STEPS=m=4 d=4 k=Down
+lb	lb.lcheck-18	LB_KIND=check	LB_STEPS=m=4 a k=Down
+lb	lb.lcheck-19	LB_KIND=check	LB_STEPS=m=2 i=4 m=2 k=Down
+lb	lb.lcheck-20	LB_KIND=check	LB_STEPS=m=2 i=4 k=shift+Down k=shift+Down
+lb	lb.lcheck-21	LB_KIND=check	LB_STEPS=m=2 i=4 k=ctrl+Down k=Down
+lb	lb.lcheck-22	LB_KIND=check	LB_STEPS=m=2 i=4 k=Home i=6 k=End i=6 k=Up
+lb	lb.lcheck-23	LB_KD=8	LB_KIND=check	LB_STEPS=m=2 k=Down k=Down
+lb	lb.lcheck-24	LB_EAT=40	LB_KIND=check	LB_STEPS=m=2 i=4 k=Down k=Up
+lb	lb.lcheck-25	LB_KIND=check	LB_STEPS=m=2 i=20 t=0 k=Down
+lb	lb.lcheck-26	LB_KIND=check	LB_NOFOCUS=1	LB_STEPS=e i=6 l k=Down
+lb	lb.lcheck-27	LB_KIND=check	LB_STEPS=m=2 i=4 k=Right k=Left k=Down
+lb	lb.lcheck-28	LB_KIND=check	LB_STEPS=m=2 i=4 k=Return k=Down
+lb	lb.lcheck-31	LB_KIND=check	LB_STEPS=k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lcheck-32	LB_KIND=check	LB_STEPS=m=2 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lcheck-33	LB_KIND=check	LB_STEPS=m=2 i=5 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lcheck-34	LB_KIND=check	LB_STEPS=m=2 c=2 k=Down
+lb	lb.lcheck-35	LB_KIND=check	LB_STEPS=m=2 c=4 c=2 k=Down
+lb	lb.lcheck-36	LB_KIND=check	LB_STEPS=s=4 s=7 k=Down
+lb	lb.lcheck-37	LB_KIND=check	LB_STEPS=m=2 h=4 k=Down
+lb	lb.lcheck-38	LB_KIND=check	LB_STEPS=i=3 h=5 k=Down
+lb	lb.lcheck-39	LB_KIND=check	LB_STEPS=k=space k=Down
+lb	lb.lcheck-40	LB_KIND=check	LB_STEPS=k=ctrl+space k=shift+Down
+lb	lb.lcheck-41	LB_KIND=check	LB_STEPS=k=Right k=Down
+lb	lb.lcheck-42	LB_KIND=check	LB_STEPS=i=29 k=Down k=Up
+lb	lb.lcheck-43	LB_KIND=check	LB_STEPS=i=0 k=Up k=Down
+lb	lb.lcheck-44	LB_KIND=check	LB_STEPS=k=alt+Down k=Down
+lb	lb.lcheck-45	LB_KIND=check	LB_STEPS=m=2 i=4 e k=Down l k=Down
+lb	lb.lcheck-46	LB_KIND=check	LB_STEPS=i=20 k=Home i=20 k=shift+End
+lb	lb.lext-01	LB_KIND=ext	LB_STEPS=i=5 k=Down k=Down
+lb	lb.lext-02	LB_KIND=ext	LB_STEPS=k=Down k=Down i=8 k=Down k=Up
+lb	lb.lext-03	LB_KIND=ext	LB_STEPS=k=Down i=3 k=Up
+lb	lb.lext-04	LB_KIND=ext	LB_STEPS=k=Down i=20 k=Down k=Down
+lb	lb.lext-05	LB_KIND=ext	LB_STEPS=k=End i=2 k=Down
+lb	lb.lext-06	LB_KIND=ext	LB_STEPS=m=2 i=4 k=Down
+lb	lb.lext-07	LB_KIND=ext	LB_STEPS=m=2 i=4 k=space k=Down
+lb	lb.lext-08	LB_KIND=ext	LB_STEPS=m=2 i=10 k=Next
+lb	lb.lext-09	LB_KIND=ext	LB_STEPS=m=2 i=20 k=Prior
+lb	lb.lext-10	LB_KIND=ext	LB_STEPS=m=2 i=-1 k=Down k=Down
+lb	lb.lext-11	LB_KIND=ext	LB_STEPS=m=2 i=-1 k=Up
+lb	lb.lext-12	LB_KIND=ext	LB_STEPS=m=2 e i=20 l k=Down
+lb	lb.lext-13	LB_KIND=ext	LB_STEPS=m=2 e i=4 k=shift+Tab k=Down
+lb	lb.lext-14	LB_KIND=ext	LB_STEPS=m=2 r i=4 k=Down
+lb	lb.lext-15	LB_KIND=ext	LB_STEPS=m=2 r k=Down
+lb	lb.lext-16	LB_KIND=ext	LB_STEPS=m=2 s=4 k=Down
+lb	lb.lext-17	LB_KIND=ext	LB_STEPS=m=4 d=4 k=Down
+lb	lb.lext-18	LB_KIND=ext	LB_STEPS=m=4 a k=Down
+lb	lb.lext-19	LB_KIND=ext	LB_STEPS=m=2 i=4 m=2 k=Down
+lb	lb.lext-20	LB_KIND=ext	LB_STEPS=m=2 i=4 k=shift+Down k=shift+Down
+lb	lb.lext-21	LB_KIND=ext	LB_STEPS=m=2 i=4 k=ctrl+Down k=Down
+lb	lb.lext-22	LB_KIND=ext	LB_STEPS=m=2 i=4 k=Home i=6 k=End i=6 k=Up
+lb	lb.lext-23	LB_KD=8	LB_KIND=ext	LB_STEPS=m=2 k=Down k=Down
+lb	lb.lext-24	LB_EAT=40	LB_KIND=ext	LB_STEPS=m=2 i=4 k=Down k=Up
+lb	lb.lext-25	LB_KIND=ext	LB_STEPS=m=2 i=20 t=0 k=Down
+lb	lb.lext-26	LB_KIND=ext	LB_NOFOCUS=1	LB_STEPS=e i=6 l k=Down
+lb	lb.lext-27	LB_KIND=ext	LB_STEPS=m=2 i=4 k=Right k=Left k=Down
+lb	lb.lext-28	LB_KIND=ext	LB_STEPS=m=2 i=4 k=Return k=Down
+lb	lb.lext-31	LB_KIND=ext	LB_STEPS=k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lext-32	LB_KIND=ext	LB_STEPS=m=2 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lext-33	LB_KIND=ext	LB_STEPS=m=2 i=5 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lext-34	LB_KIND=ext	LB_STEPS=m=2 c=2 k=Down
+lb	lb.lext-35	LB_KIND=ext	LB_STEPS=m=2 c=4 c=2 k=Down
+lb	lb.lext-36	LB_KIND=ext	LB_STEPS=s=4 s=7 k=Down
+lb	lb.lext-37	LB_KIND=ext	LB_STEPS=m=2 h=4 k=Down
+lb	lb.lext-38	LB_KIND=ext	LB_STEPS=i=3 h=5 k=Down
+lb	lb.lext-39	LB_KIND=ext	LB_STEPS=k=space k=Down
+lb	lb.lext-40	LB_KIND=ext	LB_STEPS=k=ctrl+space k=shift+Down
+lb	lb.lext-41	LB_KIND=ext	LB_STEPS=k=Right k=Down
+lb	lb.lext-42	LB_KIND=ext	LB_STEPS=i=29 k=Down k=Up
+lb	lb.lext-43	LB_KIND=ext	LB_STEPS=i=0 k=Up k=Down
+lb	lb.lext-44	LB_KIND=ext	LB_STEPS=k=alt+Down k=Down
+lb	lb.lext-45	LB_KIND=ext	LB_STEPS=m=2 i=4 e k=Down l k=Down
+lb	lb.lext-46	LB_KIND=ext	LB_STEPS=i=20 k=Home i=20 k=shift+End
+lb	lb.llist-01	LB_KIND=list	LB_STEPS=i=5 k=Down k=Down
+lb	lb.llist-02	LB_KIND=list	LB_STEPS=k=Down k=Down i=8 k=Down k=Up
+lb	lb.llist-03	LB_KIND=list	LB_STEPS=k=Down i=3 k=Up
+lb	lb.llist-04	LB_KIND=list	LB_STEPS=k=Down i=20 k=Down k=Down
+lb	lb.llist-05	LB_KIND=list	LB_STEPS=k=End i=2 k=Down
+lb	lb.llist-06	LB_KIND=list	LB_STEPS=m=2 i=4 k=Down
+lb	lb.llist-07	LB_KIND=list	LB_STEPS=m=2 i=4 k=space k=Down
+lb	lb.llist-08	LB_KIND=list	LB_STEPS=m=2 i=10 k=Next
+lb	lb.llist-09	LB_KIND=list	LB_STEPS=m=2 i=20 k=Prior
+lb	lb.llist-10	LB_KIND=list	LB_STEPS=m=2 i=-1 k=Down k=Down
+lb	lb.llist-11	LB_KIND=list	LB_STEPS=m=2 i=-1 k=Up
+lb	lb.llist-12	LB_KIND=list	LB_STEPS=m=2 e i=20 l k=Down
+lb	lb.llist-13	LB_KIND=list	LB_STEPS=m=2 e i=4 k=shift+Tab k=Down
+lb	lb.llist-14	LB_KIND=list	LB_STEPS=m=2 r i=4 k=Down
+lb	lb.llist-15	LB_KIND=list	LB_STEPS=m=2 r k=Down
+lb	lb.llist-16	LB_KIND=list	LB_STEPS=m=2 s=4 k=Down
+lb	lb.llist-17	LB_KIND=list	LB_STEPS=m=4 d=4 k=Down
+lb	lb.llist-18	LB_KIND=list	LB_STEPS=m=4 a k=Down
+lb	lb.llist-19	LB_KIND=list	LB_STEPS=m=2 i=4 m=2 k=Down
+lb	lb.llist-20	LB_KIND=list	LB_STEPS=m=2 i=4 k=shift+Down k=shift+Down
+lb	lb.llist-21	LB_KIND=list	LB_STEPS=m=2 i=4 k=ctrl+Down k=Down
+lb	lb.llist-22	LB_KIND=list	LB_STEPS=m=2 i=4 k=Home i=6 k=End i=6 k=Up
+lb	lb.llist-23	LB_KD=8	LB_KIND=list	LB_STEPS=m=2 k=Down k=Down
+lb	lb.llist-24	LB_EAT=40	LB_KIND=list	LB_STEPS=m=2 i=4 k=Down k=Up
+lb	lb.llist-25	LB_KIND=list	LB_STEPS=m=2 i=20 t=0 k=Down
+lb	lb.llist-26	LB_KIND=list	LB_NOFOCUS=1	LB_STEPS=e i=6 l k=Down
+lb	lb.llist-27	LB_KIND=list	LB_STEPS=m=2 i=4 k=Right k=Left k=Down
+lb	lb.llist-28	LB_KIND=list	LB_STEPS=m=2 i=4 k=Return k=Down
+lb	lb.llist-31	LB_KIND=list	LB_STEPS=k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.llist-32	LB_KIND=list	LB_STEPS=m=2 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.llist-33	LB_KIND=list	LB_STEPS=m=2 i=5 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.llist-34	LB_KIND=list	LB_STEPS=m=2 c=2 k=Down
+lb	lb.llist-35	LB_KIND=list	LB_STEPS=m=2 c=4 c=2 k=Down
+lb	lb.llist-36	LB_KIND=list	LB_STEPS=s=4 s=7 k=Down
+lb	lb.llist-37	LB_KIND=list	LB_STEPS=m=2 h=4 k=Down
+lb	lb.llist-38	LB_KIND=list	LB_STEPS=i=3 h=5 k=Down
+lb	lb.llist-39	LB_KIND=list	LB_STEPS=k=space k=Down
+lb	lb.llist-40	LB_KIND=list	LB_STEPS=k=ctrl+space k=shift+Down
+lb	lb.llist-41	LB_KIND=list	LB_STEPS=k=Right k=Down
+lb	lb.llist-42	LB_KIND=list	LB_STEPS=i=29 k=Down k=Up
+lb	lb.llist-43	LB_KIND=list	LB_STEPS=i=0 k=Up k=Down
+lb	lb.llist-44	LB_KIND=list	LB_STEPS=k=alt+Down k=Down
+lb	lb.llist-45	LB_KIND=list	LB_STEPS=m=2 i=4 e k=Down l k=Down
+lb	lb.llist-46	LB_KIND=list	LB_STEPS=i=20 k=Home i=20 k=shift+End
+lb	lb.lod-01	LB_KIND=od	LB_STEPS=i=5 k=Down k=Down
+lb	lb.lod-02	LB_KIND=od	LB_STEPS=k=Down k=Down i=8 k=Down k=Up
+lb	lb.lod-03	LB_KIND=od	LB_STEPS=k=Down i=3 k=Up
+lb	lb.lod-04	LB_KIND=od	LB_STEPS=k=Down i=20 k=Down k=Down
+lb	lb.lod-05	LB_KIND=od	LB_STEPS=k=End i=2 k=Down
+lb	lb.lod-06	LB_KIND=od	LB_STEPS=m=2 i=4 k=Down
+lb	lb.lod-07	LB_KIND=od	LB_STEPS=m=2 i=4 k=space k=Down
+lb	lb.lod-08	LB_KIND=od	LB_STEPS=m=2 i=10 k=Next
+lb	lb.lod-09	LB_KIND=od	LB_STEPS=m=2 i=20 k=Prior
+lb	lb.lod-10	LB_KIND=od	LB_STEPS=m=2 i=-1 k=Down k=Down
+lb	lb.lod-11	LB_KIND=od	LB_STEPS=m=2 i=-1 k=Up
+lb	lb.lod-12	LB_KIND=od	LB_STEPS=m=2 e i=20 l k=Down
+lb	lb.lod-13	LB_KIND=od	LB_STEPS=m=2 e i=4 k=shift+Tab k=Down
+lb	lb.lod-14	LB_KIND=od	LB_STEPS=m=2 r i=4 k=Down
+lb	lb.lod-15	LB_KIND=od	LB_STEPS=m=2 r k=Down
+lb	lb.lod-16	LB_KIND=od	LB_STEPS=m=2 s=4 k=Down
+lb	lb.lod-17	LB_KIND=od	LB_STEPS=m=4 d=4 k=Down
+lb	lb.lod-18	LB_KIND=od	LB_STEPS=m=4 a k=Down
+lb	lb.lod-19	LB_KIND=od	LB_STEPS=m=2 i=4 m=2 k=Down
+lb	lb.lod-20	LB_KIND=od	LB_STEPS=m=2 i=4 k=shift+Down k=shift+Down
+lb	lb.lod-21	LB_KIND=od	LB_STEPS=m=2 i=4 k=ctrl+Down k=Down
+lb	lb.lod-22	LB_KIND=od	LB_STEPS=m=2 i=4 k=Home i=6 k=End i=6 k=Up
+lb	lb.lod-23	LB_KD=8	LB_KIND=od	LB_STEPS=m=2 k=Down k=Down
+lb	lb.lod-24	LB_EAT=40	LB_KIND=od	LB_STEPS=m=2 i=4 k=Down k=Up
+lb	lb.lod-25	LB_KIND=od	LB_STEPS=m=2 i=20 t=0 k=Down
+lb	lb.lod-26	LB_KIND=od	LB_NOFOCUS=1	LB_STEPS=e i=6 l k=Down
+lb	lb.lod-27	LB_KIND=od	LB_STEPS=m=2 i=4 k=Right k=Left k=Down
+lb	lb.lod-28	LB_KIND=od	LB_STEPS=m=2 i=4 k=Return k=Down
+lb	lb.lod-31	LB_KIND=od	LB_STEPS=k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lod-32	LB_KIND=od	LB_STEPS=m=2 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lod-33	LB_KIND=od	LB_STEPS=m=2 i=5 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lod-34	LB_KIND=od	LB_STEPS=m=2 c=2 k=Down
+lb	lb.lod-35	LB_KIND=od	LB_STEPS=m=2 c=4 c=2 k=Down
+lb	lb.lod-36	LB_KIND=od	LB_STEPS=s=4 s=7 k=Down
+lb	lb.lod-37	LB_KIND=od	LB_STEPS=m=2 h=4 k=Down
+lb	lb.lod-38	LB_KIND=od	LB_STEPS=i=3 h=5 k=Down
+lb	lb.lod-39	LB_KIND=od	LB_STEPS=k=space k=Down
+lb	lb.lod-40	LB_KIND=od	LB_STEPS=k=ctrl+space k=shift+Down
+lb	lb.lod-41	LB_KIND=od	LB_STEPS=k=Right k=Down
+lb	lb.lod-42	LB_KIND=od	LB_STEPS=i=29 k=Down k=Up
+lb	lb.lod-43	LB_KIND=od	LB_STEPS=i=0 k=Up k=Down
+lb	lb.lod-44	LB_KIND=od	LB_STEPS=k=alt+Down k=Down
+lb	lb.lod-45	LB_KIND=od	LB_STEPS=m=2 i=4 e k=Down l k=Down
+lb	lb.lod-46	LB_KIND=od	LB_STEPS=i=20 k=Home i=20 k=shift+End
+lb	lb.lview-01	LB_KIND=view	LB_STEPS=i=5 k=Down k=Down
+lb	lb.lview-02	LB_KIND=view	LB_STEPS=k=Down k=Down i=8 k=Down k=Up
+lb	lb.lview-03	LB_KIND=view	LB_STEPS=k=Down i=3 k=Up
+lb	lb.lview-04	LB_KIND=view	LB_STEPS=k=Down i=20 k=Down k=Down
+lb	lb.lview-05	LB_KIND=view	LB_STEPS=k=End i=2 k=Down
+lb	lb.lview-06	LB_KIND=view	LB_STEPS=m=2 i=4 k=Down
+lb	lb.lview-07	LB_KIND=view	LB_STEPS=m=2 i=4 k=space k=Down
+lb	lb.lview-08	LB_KIND=view	LB_STEPS=m=2 i=10 k=Next
+lb	lb.lview-09	LB_KIND=view	LB_STEPS=m=2 i=20 k=Prior
+lb	lb.lview-10	LB_KIND=view	LB_STEPS=m=2 i=-1 k=Down k=Down
+lb	lb.lview-11	LB_KIND=view	LB_STEPS=m=2 i=-1 k=Up
+lb	lb.lview-12	LB_KIND=view	LB_STEPS=m=2 e i=20 l k=Down
+lb	lb.lview-13	LB_KIND=view	LB_STEPS=m=2 e i=4 k=shift+Tab k=Down
+lb	lb.lview-14	LB_KIND=view	LB_STEPS=m=2 r i=4 k=Down
+lb	lb.lview-15	LB_KIND=view	LB_STEPS=m=2 r k=Down
+lb	lb.lview-16	LB_KIND=view	LB_STEPS=m=2 s=4 k=Down
+lb	lb.lview-17	LB_KIND=view	LB_STEPS=m=4 d=4 k=Down
+lb	lb.lview-18	LB_KIND=view	LB_STEPS=m=4 a k=Down
+lb	lb.lview-19	LB_KIND=view	LB_STEPS=m=2 i=4 m=2 k=Down
+lb	lb.lview-20	LB_KIND=view	LB_STEPS=m=2 i=4 k=shift+Down k=shift+Down
+lb	lb.lview-21	LB_KIND=view	LB_STEPS=m=2 i=4 k=ctrl+Down k=Down
+lb	lb.lview-22	LB_KIND=view	LB_STEPS=m=2 i=4 k=Home i=6 k=End i=6 k=Up
+lb	lb.lview-23	LB_KD=8	LB_KIND=view	LB_STEPS=m=2 k=Down k=Down
+lb	lb.lview-24	LB_EAT=40	LB_KIND=view	LB_STEPS=m=2 i=4 k=Down k=Up
+lb	lb.lview-25	LB_KIND=view	LB_STEPS=m=2 i=20 t=0 k=Down
+lb	lb.lview-26	LB_KIND=view	LB_NOFOCUS=1	LB_STEPS=e i=6 l k=Down
+lb	lb.lview-27	LB_KIND=view	LB_STEPS=m=2 i=4 k=Right k=Left k=Down
+lb	lb.lview-28	LB_KIND=view	LB_STEPS=m=2 i=4 k=Return k=Down
+lb	lb.lview-31	LB_KIND=view	LB_STEPS=k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lview-32	LB_KIND=view	LB_STEPS=m=2 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lview-33	LB_KIND=view	LB_STEPS=m=2 i=5 k=ctrl+Down k=ctrl+Down k=ctrl+space k=Down
+lb	lb.lview-34	LB_KIND=view	LB_STEPS=m=2 c=2 k=Down
+lb	lb.lview-35	LB_KIND=view	LB_STEPS=m=2 c=4 c=2 k=Down
+lb	lb.lview-36	LB_KIND=view	LB_STEPS=s=4 s=7 k=Down
+lb	lb.lview-37	LB_KIND=view	LB_STEPS=m=2 h=4 k=Down
+lb	lb.lview-38	LB_KIND=view	LB_STEPS=i=3 h=5 k=Down
+lb	lb.lview-39	LB_KIND=view	LB_STEPS=k=space k=Down
+lb	lb.lview-40	LB_KIND=view	LB_STEPS=k=ctrl+space k=shift+Down
+lb	lb.lview-41	LB_KIND=view	LB_STEPS=k=Right k=Down
+lb	lb.lview-42	LB_KIND=view	LB_STEPS=i=29 k=Down k=Up
+lb	lb.lview-43	LB_KIND=view	LB_STEPS=i=0 k=Up k=Down
+lb	lb.lview-44	LB_KIND=view	LB_STEPS=k=alt+Down k=Down
+lb	lb.lview-45	LB_KIND=view	LB_STEPS=m=2 i=4 e k=Down l k=Down
+lb	lb.lview-46	LB_KIND=view	LB_STEPS=i=20 k=Home i=20 k=shift+End

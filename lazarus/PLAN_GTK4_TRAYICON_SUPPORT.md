@@ -1,5 +1,8 @@
 # PLAN: GTK4 TTrayIcon Support
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> The SNI implementation is in use; later fixes are in the P12-i bundle of `PLAN_GTK4_PARITY_FIXES.md` (`39c35ac`).
+
 Rollback point: 45d2bcafe3a9a54eb4bffe88c7d461906bb0b120
 Branch: main
 Created: 2026-07-08

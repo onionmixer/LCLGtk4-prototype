@@ -1,5 +1,7 @@
 # InitialSetupDialog "Start IDE" 버튼 비가시 문제 — 분석 및 수정 계획 (v6)
 
+> **지난 기록이다.** "Start IDE" 단추는 지금 보이고 눌린다(IDE 관문 `tools/parity/idesmoke.sh` 가 매번 누른다). 노트북을 GtkBox 로 감싸던 구조(§6 의 DP1)는 없어졌다: GtkNotebook 을 GtkFixed 에 바로 넣는다(`TGtk4NoteBook.CreateWidget`).
+
 ## 1. Context
 
 GTK4 Lazarus IDE의 InitialSetupDialog에서 "Start IDE" TBitBtn이 보이지 않는다 (Qt5에서는 정상 표시됨).

@@ -1,10 +1,55 @@
-# TODO — LCL_GTK4 프로젝트 미결 항목
+# TODO — LCL_GTK4 의 열린 항목
 
-이 문서는 GTK4 위젯셋 작업 중 발견됐지만 이 프로젝트 밖(업스트림 LCL의 다른 위젯셋, 환경)에 있거나
-아직 착수하지 않은 항목을 모은다. 항목 번호는 KControls 저장소의
-`CLIPBOARD_MULTIBYTE_REPORT.md`와 같다.
+갱신: 2026-12-30. 열린 것만 적는다. 끝난 항목(G, J, 그리고 H·I 가운데 고친 것)의 기록은 `HISTORY_TODO.md` 에 있다.
+다음 작업으로 정해 둔 것은 없다. 무엇을 고칠지는 `PLAN_GTK4_TEST_MATRIX.md` §1 의 기준으로 정하고, 실제 사용에서 나온 문제가 먼저다.
+B·E 번호는 KControls 저장소의 `CLIPBOARD_MULTIBYTE_REPORT.md` 와 같다.
+
+## 실기로 볼 것 (사용자)
+
+- IDE 와 tomboy-ng: 한글 입력(조합 중 Return·Space·다른 곳 누르기), 편집란·콤보 누르기와 끌어 선택하기, 목록 뷰의 화살표 키와 이름 바꾸기.
+- 항목별 목록은 `PLAN_GTK4_PARITY_FIXES.md` §7.
+
+## H. 강제 할당의 나머지 (`PLAN_GTK4_SCROLLFIXED_ALLOCATION.md` §5-C)
+
+`allocmatrix` 로 2026-12-30 에 다시 쟀다. 모두 화면에 보이는 증상은 확인되지 않았다.
+
+- **H1** 스크롤하지 않는 위젯에 강제로 준 크기가 GTK 가 정하는 크기와 다르다:
+  - `TProgressBar`: 높이를 400 → 300 으로 줄이면 GTK 는 400 으로 되돌리려 한다(`InitializeWidget` 의 `set_size_request` 가 처음 크기로 남는다).
+  - `TStatusBar`: 강제 25, GTK 16. 강제 할당이 표시를 유지하는 것일 수 있으니 건드리지 않는다.
+  - `TPairSplitterSide`: 위젯셋의 `SetBounds` 를 직접 부를 때만 다르다.
+  - `TStaticText` 의 2픽셀 차이는 이제 나오지 않는다.
+- **H4** `FPaintArea` 의 강제 할당은 스크롤 컨테이너에서 오버레이 크기와 다르다. 그리지도 입력을 받지도 않는 위젯이라 증상이 없다.
+
+고쳐진 것: H2(`670a720`), H3(늦게 만든 스크롤 컨트롤의 범위 — `39c35ac` 에서 배치 뒤 다시 계산한다, 다시 재서 확인).
+
+## I. 마우스 배달의 나머지 (`PLAN_GTK4_SCROLLBAR_DRAG_SELECTS.md` §4)
+
+"잼" 은 `mousematrix` 의 2026-12-30 결과, "소스" 는 코드만 확인한 것이다.
+
+- **H** 힌트 창(`TGtk4HintWindow`)이 포인터 아래에 뜨면 누름을 가로챈다. `TTreeView` 의 노드 툴팁이 떠 있으면 클릭이 트리에 오지 않는다(잼: `treeview/client` 누름 0, qt5 1). qt5 의 툴팁은 입력을 받지 않는다.
+- **B'** `TListView` 의 클라이언트 원점이 머리글을 포함한다(잼: 같은 점이 y=192, qt5 170).
+- **B''** 노트북 탭을 누른 좌표가 탭 컨트롤 기준이다(잼: y=9, qt5 −28).
+- **N** `TListBox` 의 겹침 스크롤 막대: 막대가 드러나지 않은 채로 그 자리를 누르면 목록이 눌려 줄이 선택된다(잼: `listbox/vthumb` 에서 `ItemIndex` 9 → 1, qt5 는 스크롤). `TCheckListBox` 도 같은 구조다(소스). 메모는 `6adf60e`·`7d6c8a7` 에서 고쳤다.
+- **Q** 자식의 `OnMouseDown` 에서 부모가 마우스를 잡으면(`SetCaptureControl`) 부모는 이동은 받지만 뗌은 받지 못한다(소스).
+- 스크롤 계열 컨트롤의 `BorderStyle` 테두리가 GtkFixed 에 붙어, 그리는 원점과 자식의 원점이 1픽셀 어긋난다. `getClientRect` 는 이 테두리와 왼쪽·위쪽 스크롤 막대를 빼지 않는다(소스).
+- LCL 공통: `TWinControl.ControlAtPos` 의 재귀는 `ClientOrigin` 이 스크롤 양을 담는다고 가정한다(`wincontrol.inc`). 스크롤된 자식 안에서 어긋나며 qt5·gtk2 도 같다.
+
+고쳐진 것: I(메모 밖에서 놓은 뗌 — 다시 재서 확인), J(폼의 스크롤 막대, N-241), L(`GetScrollbarVisible`, A-WIN-12), M(`GetScrollPos` — 메모·목록 상자 모두 다시 재서 확인), O(단추의 이동 좌표), P(단추의 누름·뗌).
+
+## 그 밖에 적어 둔 것
+
+- `PLAN_GTK4_TEST_MATRIX.md` §11 끝, §13 끝: 폼 안에 넣은 폼의 `ClientWidth`, 아이콘 보기의 흐름 방향, 자동 막대가 있는 목록의 `ClientWidth`, `AutoSize` 단추의 폭과 체크 상자의 높이.
+- 알려진 차이 427칸: `tools/parity/matrix/known.txt`.
+- N-번호의 한계: `PLAN_GTK4_PARITY_FIXES.md` §5(마지막 N-299).
+
+## 고치지 않기로 한 것
+
+- 편집란·스핀·편집형 콤보의 글자 키에는 `OnKeyDown` 이 오지 않는다(2026-09-02 사용자 결정). 입력기가 누름을 먼저 갖기 때문이다. `OnKeyPress`·`OnUTF8KeyPress` 는 온다. 그 밖의 컨트롤에는 2026-12 부터 `OnKeyDown` 이 온다.
+- `LM_MOUSEENTER`·`LM_MOUSELEAVE`(E-IN-07, 2026-12-25), 체크 목록의 이동 키(2026-12-29), N-297(2026-12-28), IDE 의 "no pascal code found" 로그(2026-12-29).
 
 ---
+
+# 이 저장소 밖의 항목
 
 ## B9. [LCL Qt5 업스트림] 포커스 없는 편집 콤보에서 `SelStart`/`SelLength` 설정이 유지되지 않는다
 
@@ -65,59 +110,3 @@ KControls 저장소 `tests/kmemo_cliptest/run_cliptest.sh qt5` → `TestComboSel
   GTK3 클립보드 API 읽기는 정상. 배포판 GTK4가 `G_ENABLE_DEBUG` 없이 빌드되어 `GDK_DEBUG=clipboard` 불가 →
   귀책 확정에는 X 프로토콜 추적 필요.
 
----
-
-## 이 포트에서 결정된 비작업 항목
-
-- 일반 문자 키에 대한 `OnKeyDown` 미전달(키 컨트롤러의 IM 컨텍스트가 press를 소비 → `key-pressed` 미발생,
-  문자는 IM commit으로만 전달): 사용자 결정으로 **작업하지 않음**(2026-09-02). `OnKeyPress`/`OnUTF8KeyPress`는 정상.
-
-
----
-
-## G. [GTK4] 키 전달 2차 범위 (2026-09-11, 계획서 `PLAN_GTK4_KEY_PREDISPATCH.md` §3-B/§3-C/§4 D3–D4, §10)
-
-TEdit Return 수정(§15) 과정에서 실측된 같은 계열 결함. 근거와 수정 방향은 계획서에 확정돼 있고 착수는 사용자 결정 대기.
-- **G1** 리스트류(TListBox/TCheckListBox/TListView) space, 드롭다운 콤보 Return/space: 행 위젯·토글버튼이 먼저 소비 → 컨테이너에
-  CAPTURE pre-dispatch(§6.1).
-- **G2** 비텍스트 위젯의 IM 컨텍스트가 문자/space press 를 삼킴 → 모든 비텍스트 위젯 문자 OnKeyDown 부재, **TCheckBox/
-  TRadioButton space 토글 불능**, 버튼 space 클릭 불능(§6.3; TCustomControl 한글 회귀 검증 필수).
-- **G3** `IsArrowKey`/Tab 정책: TTrackBar 화살표 불능, 버튼류 화살표 내비게이션 부재, Tab OnKeyDown 부재(§6.4).
-- **G4** TMemo.OnChange 가 키 입력에 발화하지 않음(D3). **G5** 콤보 Up/Down 항목 이동 불능, 드롭다운 space 후 키 갇힘(D4).
-- **G6** Ctrl+문자 KeyPress 가 #1..#26 이 아니라 문자(#97)(C4; gtk2/qt5 는 제어문자).
-- **G7** TSpinEdit: PageUp/PageDown·포커스 아웃 시 GTK 가 텍스트를 다시 쓰면 insert-text 훅이 타이핑으로 오인해 OnKeyPress 발생
-  (§12.4 ②); Phase 3 에서 스핀 pre-dispatch 와 함께 처리.
-
-## H. [GTK4] 강제 FCentralWidget 할당 — 범위 밖 잔여 (2026-09-11, 계획서 `PLAN_GTK4_SCROLLFIXED_ALLOCATION.md` §5-C, §10)
-
-수정(7289a76)은 `wtScrollingWin` 위젯만 다룬다. 하네스로 드러났지만 스크롤과 무관해 남긴 것(사용자 결정):
-- **H1** 비스크롤 클래스의 강제 할당 불일치: `TGtk4StaticText`(GtkLabel 이 프레임 border 만큼 2px 과대), `TGtk4ProgressBar`
-  (`InitializeWidget` 의 `set_size_request` 가 남아 줄일 때 GTK 정답과 어긋남), `TGtk4StatusBar`(GTK 정답 높이 0 — 강제 할당이
-  오히려 표시를 유지하는 듯, 건드리지 말 것), `TGtk4SplitterSide`(위젯셋 SetBounds 직접 호출 시만).
-- **H2 — 해결(670a720, 2026-09-11 밤, 계획서 §14–15)** `LCLGtkFixedSnapshot` 의 cairo 노드를 뷰포트 가시 영역으로 한정 + adjustment 변경 시 재snapshot.
-  (아래는 착수 전 기록) 실측(2026-09-11 저녁,
-  하네스 `perf`/`perfstale` 모드, `out_perf/`): GL 렌더러(GTK 4.6 기본)에서 1400×12000 콘텐츠는 스크롤 1단계당 CPU 14→132ms,
-  wall 17→119ms, RSS +130MB(cairo 렌더러는 5→8ms). **콘텐츠 높이가 cairo 이미지 표면 한계 32767px 를 넘으면(1400×60000)
-  GL 렌더러가 `gsk_gl_driver_cache_texture` 단언으로 프로세스를 abort** — 수정 전(첫 표시 상태)에도 같음, 수정과 무관한 기존 설계
-  결함. 긴 노트(약 2000줄 이상)의 tomboy-ng-gtk4 가 GL 렌더러에서 죽을 수 있다. 계획서 §13 참조.
-- **H3** 폼 표시 후 생성된 스크롤 컨트롤의 첫 `SetScrollInfo` 가 미할당 SW 기준으로 콘텐츠 크기를 변환해 범위가 어긋남
-  (`late` 시나리오 upper 11601 vs 12000; `gtk4winapi.inc:5197-5222`).
-- **H4** `FPaintArea` 강제 할당은 스크롤 컨테이너에서 오버레이 크기와 어긋나지만 `draw_func=nil`·`can_target=False` 라 무증상.
-
-## I. [GTK4] 마우스 배달 — 범위 밖 잔여 (2026-09-12, 계획서 `PLAN_GTK4_SCROLLBAR_DRAG_SELECTS.md` §4, §10-2, §13.5, §14.1-4)
-
-수정(ba78585/ba98e2e/24d1d09)은 chrome·좌표·소유 판정을 다룬다. 하네스로 드러났지만 범위 밖으로 남긴 것:
-
-- **H** `TGtk4HintWindow`(override-redirect GtkWindow)가 포인터 아래에 떠서 press 를 가로챔 — TTreeView 노드 툴팁이 켜져 있으면 스크롤바 클릭이 먹힌다(qt5 툴팁은 입력 투명).
-  후보: `gtk_widget_set_can_target(False)` 또는 press 시 숨김. 하네스 `treeviewnohint` 로 우회.
-- **B'/B''** TListView 의 client 원점이 헤더를 포함(gtk4 y=200 vs qt5 170), 노트북 탭 press 가 notebook-local(y=9 vs qt5 -28).
-- **I** `TMemo`(GtkTextView) 클라이언트 드래그의 release 가 컨트롤 밖에서 놓이면 `OnMouseUp` 없음(qt5/gtk2 는 있음).
-- **J** gtk4 폼 `AutoScroll` 스크롤바가 만들어지지 않음(`TGtk4Window` adjustment pin; 부모 있는 폼만 정책 토글 허용).
-- **L** `TListBox` 가로 정책 NEVER 인데 `GetScrollBarVisible(SB_HORZ)` 가 True. **M** `TMemo`/`TListBox` 의 `GetScrollPos` 가 스크롤을 반영하지 않음.
-- **N** overlay 스크롤바(TMemo/TListBox/TCheckListBox): indicator 가 드러나지 않은 상태의 press 는 GTK 대상이 텍스트/리스트뷰라 chrome 으로 걸러지지 않음(실기 확인 항목).
-- **O** TButton 의 motion 좌표가 qt5/gtk2 보다 (17,5) 작음 — `getClientOffset` 이 버튼 내부 라벨(중앙 위젯)을 원점으로 삼음(하네스 `button`).
-- **P** 런타임 TButtonControl 은 LM_LBUTTONDOWN/UP 을 받지 않음(`gtk4widgets.pas` TButtonControl exit, 'clicked' 로 OnClick); qt5/gtk2 는 받음. 24d1d09 로 조상 누출은 사라짐.
-- **Q** 자식 MouseDown 에서 `SetCaptureControl(부모)` 한 부모는 motion 은 받지만(캡처 우회) release 는 못 받음(dedup 이 자식 항목을 택함; win32 는 캡처 컨트롤이 받음).
-- 스크롤 계열(`TGtk4CustomControl` 파생)의 `SetBorderStyle` CSS border 가 GtkFixed 에 붙어 paint 원점(overlay)과 자식 원점(fixed content)이 1px 어긋남(기존; FWidget 에 붙여야 함).
-  `getClientRect` 도 CSS border·왼쪽/위 스크롤바 placement 를 반영하지 않음.
-- LCL `ControlAtPos` 재귀(`wincontrol.inc` "ClientOrigin contains the scroll offset")는 중첩 스크롤 자식에서 qt5/gtk2 와 같은 가정 불일치(LCL 수준).

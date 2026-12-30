@@ -19,6 +19,7 @@ type
     FTarget: TWinControl;
     FIsolate: Boolean;
     FEat: set of Byte;
+    FEatKP13: Boolean;
     procedure L(const S: String);
     procedure KD(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure KU(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -26,6 +27,12 @@ type
     procedure U8(Sender: TObject; var UTF8Key: TUTF8Char);
     procedure FormKD(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure FormKU(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ParKD(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ParKU(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ParKP(Sender: TObject; var Key: Char);
+    procedure ParU8(Sender: TObject; var UTF8Key: TUTF8Char);
+    procedure Ctx(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+    procedure HookParent(C: TWinControl);
     procedure Eff(Sender: TObject);
     procedure EditingDoneH(Sender: TObject);
     procedure DefClick(Sender: TObject);
@@ -65,6 +72,7 @@ end;
 procedure TMain.KP(Sender: TObject; var Key: Char);
 begin
   L(Format('KEYPRESS %-9s char=#%d', [N(Sender), Ord(Key)]));
+  if FEatKP13 and (Key = #13) then begin L('  -> eaten char=#13'); Key := #0; end;
 end;
 
 procedure TMain.U8(Sender: TObject; var UTF8Key: TUTF8Char);
@@ -81,13 +89,62 @@ begin
   end else if Key = VK_F6 then begin
     FSp.ReadOnly := not FSp.ReadOnly;
     L(Format('CMD      fspin.ReadOnly=%s value=%s', [BoolToStr(FSp.ReadOnly, True), FormatFloat('0.000', FSp.Value)]));
+  end else if Key = VK_F8 then begin
+    { memo changes made by code: which of them come back as OnChange }
+    L('CMD      memo Lines.Add'); M.Lines.Add('x');
+    L('CMD      memo Text:='); M.Text := 'q';
+    L('CMD      memo Text:= same'); M.Text := 'q';
+    L('CMD      memo Lines[0]:='); M.Lines[0] := 'w';
+    L('CMD      memo SelText:='); M.SelStart := 0; M.SelLength := 0; M.SelText := 'z';
+    L('CMD      memo Lines.Insert'); M.Lines.Insert(0, 'i');
+    L('CMD      memo Lines.Delete'); M.Lines.Delete(0);
+    L('CMD      memo Clear'); M.Clear;
+    L('CMD      memo Lines.Text:='); M.Lines.Text := 'a' + LineEnding + 'b';
+    L('CMD      memo done');
   end else if Key = VK_F7 then
-    L(Format('CMD      values spin=%d fspin=%s fspin.text="%s"', [Sp.Value, FormatFloat('0.000', FSp.Value), FSp.Text]));
+    L(Format('CMD      values spin=%d fspin=%s fspin.text="%s" comboedit="%s"/%d dropped=%s sel=%d+%d', [Sp.Value, FormatFloat('0.000', FSp.Value), FSp.Text, CE.Text, CE.ItemIndex, BoolToStr(CE.DroppedDown, True), CE.SelStart, CE.SelLength]))
+  else if Key = VK_F9 then begin
+    CE.DroppedDown := not CE.DroppedDown;
+    L(Format('CMD      comboedit.DroppedDown=%s', [BoolToStr(CE.DroppedDown, True)]));
+  end;
 end;
 
 procedure TMain.FormKU(Sender: TObject; var Key: Word; Shift: TShiftState);
 begin
   L(Format('FORMKU   preview key=%d', [Key]));
+end;
+
+{ KEYMATRIX_OPT=inpanel / inbox: what the parents of the focused control get }
+type THackWin = class(TWinControl);
+procedure TMain.ParKD(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  L(Format('PARENTKD %-9s key=%d', [N(Sender), Key]));
+end;
+
+procedure TMain.ParKU(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  L(Format('PARENTKU %-9s key=%d', [N(Sender), Key]));
+end;
+
+procedure TMain.ParKP(Sender: TObject; var Key: Char);
+begin
+  L(Format('PARENTKP %-9s char=#%d', [N(Sender), Ord(Key)]));
+end;
+
+procedure TMain.ParU8(Sender: TObject; var UTF8Key: TUTF8Char);
+begin
+  L(Format('PARENTU8 %-9s "%s"', [N(Sender), UTF8Key]));
+end;
+
+procedure TMain.Ctx(Sender: TObject; MousePos: TPoint; var Handled: Boolean);
+begin
+  L(Format('CTXPOPUP %-9s pos=%d,%d', [N(Sender), MousePos.X, MousePos.Y]));
+end;
+
+procedure TMain.HookParent(C: TWinControl);
+begin
+  THackWin(C).OnKeyDown := @ParKD; THackWin(C).OnKeyUp := @ParKU; THackWin(C).OnKeyPress := @ParKP;
+  THackWin(C).OnUTF8KeyPress := @ParU8; THackWin(C).OnContextPopup := @Ctx;
 end;
 
 procedure TMain.Eff(Sender: TObject);
@@ -138,7 +195,7 @@ end;
 
 constructor TMain.CreateNew(AOwner: TComponent; Num: Integer);
 var
-  i: Integer; y: Integer;
+  i: Integer; y: Integer; Opt: String; Host: TWinControl; Pan: TPanel; Box: TScrollBox;
   procedure Place(C: TControl; const AName: String; H: Integer = 24);
   begin C.Name := AName; C.Parent := Self; C.Left := 10; C.Top := y; C.Width := 220; C.Height := H; Inc(y, H + 6); end;
 begin
@@ -169,7 +226,37 @@ begin
   G := TStringGrid.Create(Self); Place(G, 'grid', 70); G.RowCount := 4; G.ColCount := 3; G.Row := 1; G.Col := 1;
   DefB := TButton.Create(Self); DefB.Name := 'defbtn'; DefB.Parent := Self; DefB.Left := 260; DefB.Top := 8; DefB.Caption := 'default'; DefB.Default := True; DefB.OnClick := @DefClick;
   CanB := TButton.Create(Self); CanB.Name := 'cancelbtn'; CanB.Parent := Self; CanB.Left := 260; CanB.Top := 40; CanB.Caption := 'cancel'; CanB.Cancel := True; CanB.OnClick := @CancelClick;
+  { KEYMATRIX_OPT=wanttabs : the controls that take Tab themselves }
+  if Pos('wanttabs', GetEnvironmentVariable('KEYMATRIX_OPT')) > 0 then
+  begin M.WantTabs := True; G.Options := G.Options + [goTabs]; end;
   for i := 0 to ControlCount - 1 do if Controls[i] is TWinControl then Hook(TWinControl(Controls[i]));
+  { KEYMATRIX_OPT=inpanel : every control sits in a panel; inbox : in a panel in a scroll box.
+    The parents log what reaches them (PARENTKD/KU/KP/U8); CTXPOPUP logs OnContextPopup of all. }
+  Opt := GetEnvironmentVariable('KEYMATRIX_OPT');
+  { eatkp13 : OnKeyPress swallows #13; autodrop / noarrowtrav : the editable combo's properties }
+  FEatKP13 := Pos('eatkp13', Opt) > 0;
+  if Pos('autodrop', Opt) > 0 then CE.AutoDropDown := True;
+  if Pos('noarrowtrav', Opt) > 0 then CE.ArrowKeysTraverseList := False;
+  if (Pos('inpanel', Opt) > 0) or (Pos('inbox', Opt) > 0) then
+  begin
+    Host := Self;
+    if Pos('inbox', Opt) > 0 then
+    begin
+      Box := TScrollBox.Create(Self); Box.Name := 'hostbox'; Box.Parent := Self; Box.SetBounds(0, 0, Width, Height);
+      HookParent(Box); Host := Box;
+    end;
+    Pan := TPanel.Create(Self); Pan.Name := 'hostpanel'; Pan.Caption := ''; Pan.BevelOuter := bvNone; Pan.Parent := Host; Pan.SetBounds(0, 0, Width, Height);
+    HookParent(Pan);
+    for i := ControlCount - 1 downto 0 do
+      if (Controls[i] <> Pan) and (Controls[i] <> Host) then Controls[i].Parent := Pan;
+  end;
+  if Opt <> '' then
+  begin
+    OnContextPopup := @Ctx;
+    for i := 0 to ComponentCount - 1 do
+      if (Components[i] is TWinControl) and (Components[i].Name <> 'hostpanel') and (Components[i].Name <> 'hostbox') then
+        THackWin(Components[i]).OnContextPopup := @Ctx;
+  end;
   FTimer := TTimer.Create(Self); FTimer.Interval := StrToIntDef(GetEnvironmentVariable('KEYMATRIX_MS'), 9000); FTimer.OnTimer := @Tick; FTimer.Enabled := True;
   FIsolate := GetEnvironmentVariable('KEYMATRIX_ISOLATE') = '1';
   FIsoTimer := TTimer.Create(Self); FIsoTimer.Interval := 120; FIsoTimer.OnTimer := @IsoTick; FIsoTimer.Enabled := FIsolate;
@@ -178,6 +265,8 @@ end;
 procedure TMain.Tick(Sender: TObject);
 begin
   FTimer.Enabled := False;
+  if GetEnvironmentVariable('KEYMATRIX_OPT') <> '' then
+    L(Format('STATE2   memotext=%d active=%s', [Length(M.Text), N(ActiveControl)]));
   L('FINAL    ' + StateOf);
   L('EXIT     normal');
   Application.Terminate;

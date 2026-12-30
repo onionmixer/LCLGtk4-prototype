@@ -4,7 +4,7 @@ Date: 2026-07-08
 Branch: main
 Rollback point: 45d2bcafe3a9a54eb4bffe88c7d461906bb0b120
 Scope: LCL GTK4 only; KControls direct validation is deferred to a separate task.
-Status: implementation in progress; first GTK4 `TListView` parity fixes applied and verified by standalone matrix.
+Status (2026-12-30): history. The `TListView` fixes are done; `TCustomUpDown` still uses the LCL fallback (`WSRegisterCustomUpDown` returns `False`), which works.
 
 ## Problem Statement
 

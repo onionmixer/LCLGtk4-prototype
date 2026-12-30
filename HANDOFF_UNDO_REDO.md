@@ -10,7 +10,7 @@
 - 완료 커밋: `45d2bca GTK4: fix designer undo redo shortcuts`
 - rollback point: `c69a34a GTK4: deliver form activation to LCL`
 - 작업 브랜치 `gtk4-form-designer-undo-redo`는 커밋 후 삭제됨.
-- 현재 기본 브랜치: `master` (`main` 브랜치는 없음)
+- 현재 기본 브랜치: `main` (작성 당시에는 `master`)
 - 수정 범위:
   - `lazarus/lcl/interfaces/gtk4/gtk4widgets.pas`
   - `PLAN_GTK4_FORM_DESIGNER_UNDO_REDO.md`는 handoff 반영 후 삭제됨
@@ -75,7 +75,7 @@ activation bookkeeping이 어긋난 것이 실제 실패 조건이었다.
 
 - Edit menu를 열지 않은 상태에서 form designer `Ctrl+Z` undo 동작 확인.
 
-아직 별도 수동 확인이 남은 항목:
+그 뒤 확인된 항목(2026-07-12 사용자 실기 확인 — `HISTORY_HANDOFF.md` §3-1):
 
 - `Ctrl+Y` 또는 `Ctrl+Shift+Z` redo
 - Delete key component 삭제 회귀 여부

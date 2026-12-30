@@ -1,5 +1,8 @@
 # PLAN: GTK4 TCustomListView Validation
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Fixed since: `StateImages` (`d85d677`), `vsSmallIcon` (`ad35eab`), and the Qt5 parity items (`39c35ac`, `602b9b8`).
+
 ## Rollback / Reference Point
 
 - Rollback commit: `592e97e7d32b415946b84519dc7ed89520b3ef8e`

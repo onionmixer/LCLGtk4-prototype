@@ -303,7 +303,10 @@ begin
       than measuring the menu bar alone. }
     MenuBarH := 0;
     if TGtk4Widget(AWinControl.Handle) is TGtk4Window then
+    begin
       MenuBarH := TGtk4Window(AWinControl.Handle).GetNonClientOverhead;
+      TGtk4Window(AWinControl.Handle).ConstraintOverhead := MenuBarH;
+    end;
 
     { set_size_request is the GTK MINIMUM. Feed it the real LCL Min only —
       Max is enforced independently by the notify::default-size snap-back
@@ -342,6 +345,10 @@ begin
     TGtk4Widget(AWinControl.Handle).BeginUpdate;
     try
       PGtkWindow(AWidget)^.set_default_size(MaxW, MaxH);
+      { a height from the constraint has the height of the bar of now in it }
+      if (AWinControl.Constraints.MaxHeight > 0)
+      and (TGtk4Widget(AWinControl.Handle) is TGtk4Window) then
+        TGtk4Window(AWinControl.Handle).AppliedOverhead := MenuBarH;
     finally
       TGtk4Widget(AWinControl.Handle).EndUpdate;
     end;
@@ -770,13 +777,22 @@ begin
   DebugLn('TGtk4WSWinControl.ShowHide ',dbgsName(AWinControl));
   {$ENDIF}
   wgt:=TGtk4Widget(AWinControl.Handle);
+  if AWinControl.HandleObjectShouldBeVisible then
+    Gtk4HideInvisibleChildren(AWinControl);
   wgt.Visible := AWinControl.HandleObjectShouldBeVisible;
+  if not wgt.Visible then
+    Gtk4ReleaseCaptureOfHidden(wgt);
   if wgt.Visible then
   begin
     wgt.ShowAll;
     // imediatelly realize (create widget handles), so we'll get updated bounds
     // and everything just on time.
-    if not (wtScrollingWin in wgt.WidgetType) then
+    { Only inside a toplevel: gtk_widget_realize on an unrooted widget
+      (a tab sheet that is shown before it is put into the notebook, with
+      its children) warns and realizes the widgets anyway, and GTK then
+      aborts when the page is added (gtk_widget_root: !priv->realized). }
+    if not (wtScrollingWin in wgt.WidgetType)
+    and (gtk4_widget_get_root(wgt.GetContainerWidget) <> nil) then
     begin
       wgt.GetContainerWidget^.realize;
     end;
@@ -804,10 +820,29 @@ begin
   Scrolled := ScrollableWin.GetScrolledWindow;
   if not Gtk4IsScrolledWindow(Scrolled) then
     exit;
+  { The LCL is following a scroll the viewport has already done
+    (Gtk4ScrollAdjChangedCB): the adjustment of that bar holds the new value,
+    applying the difference again would scroll twice. Only the first call
+    that moves that bar: SetPosition makes one, anything after it (and any
+    call for the other bar) is the control's own scrolling. }
+  case ScrollableWin.NativeScrollAxis of
+    1: if DeltaX <> 0 then
+       begin
+         DeltaX := 0;
+         ScrollableWin.NativeScrollAxis := 0;
+       end;
+    2: if DeltaY <> 0 then
+       begin
+         DeltaY := 0;
+         ScrollableWin.NativeScrollAxis := 0;
+       end;
+  end;
   ScrollableWin.ScrollX := ScrollableWin.ScrollX + DeltaX;
   ScrollableWin.ScrollY := ScrollableWin.ScrollY + DeltaY;
+  { An axis that does not move is left alone: gtk_adjustment_set_value ends
+    a running scroll animation even when the value is the same. }
   Adjustment := gtk_scrolled_window_get_hadjustment(Scrolled);
-  if Adjustment <> nil then
+  if (Adjustment <> nil) and (DeltaX <> 0) then
   begin
     h := gtk_adjustment_get_value(Adjustment);
     NewPos := h - DeltaX;
@@ -822,7 +857,7 @@ begin
     gtk_adjustment_set_value(Adjustment, NewPos);
   end;
   Adjustment := gtk_scrolled_window_get_vadjustment(Scrolled);
-  if Adjustment <> nil then
+  if (Adjustment <> nil) and (DeltaY <> 0) then
   begin
     v := gtk_adjustment_get_value(Adjustment);
     NewPos := v - DeltaY;
@@ -853,38 +888,53 @@ end;
 
 { TGtk4WSDragImageListResolution }
 
-{ GTK4/Wayland: Arbitrary window positioning (gtk_window_move) was removed.
-  Popup windows for drag images cannot be freely positioned on screen.
-  The LCL drag manager still works (cursor changes, drag messages) —
-  only the visual drag image overlay is unavailable.
-  Returns True so the drag operation proceeds normally. }
+{ The image itself: Gtk4DragImageBegin in gtk4widgets.pas (X11 only; on other
+  backends there is no window that can be put at a screen position, and the
+  drag goes on without an image). The results stay True whether or not there
+  is an image: False from BeginDrag makes TDragImageList.BeginDrag fail. }
 
 class function TGtk4WSDragImageListResolution.BeginDrag(const ADragImageList: TDragImageListResolution;
   Window: HWND; AIndex, X, Y: Integer): Boolean;
+var
+  ABitmap: TBitmap;
 begin
   Result := True;
+  ABitmap := TBitmap.Create;
+  try
+    ADragImageList.GetBitmap(AIndex, ABitmap);
+    if (ABitmap.Width <= 0) or (ABitmap.Height <= 0) then Exit;
+    if Gtk4DragImageBegin(ABitmap, ADragImageList.DragHotSpot) then
+      Gtk4DragImageMove(X, Y);
+  finally
+    ABitmap.Free;
+  end;
 end;
 
 class function TGtk4WSDragImageListResolution.DragMove(const ADragImageList: TDragImageListResolution;
   X, Y: Integer): Boolean;
 begin
   Result := True;
+  Gtk4DragImageMove(X, Y);
 end;
 
 class procedure TGtk4WSDragImageListResolution.EndDrag(const ADragImageList: TDragImageListResolution);
 begin
+  Gtk4DragImageEnd;
 end;
 
 class function TGtk4WSDragImageListResolution.HideDragImage(const ADragImageList: TDragImageListResolution;
   ALockedWindow: HWND; DoUnLock: Boolean): Boolean;
 begin
   Result := True;
+  Gtk4DragImageSetVisible(False);
 end;
 
 class function TGtk4WSDragImageListResolution.ShowDragImage(const ADragImageList: TDragImageListResolution;
   ALockedWindow: HWND; X, Y: Integer; DoLock: Boolean): Boolean;
 begin
   Result := True;
+  if Gtk4DragImageMove(X, Y) and Gtk4DragImageSetVisible(True) then
+    Gtk4DragImageMove(X, Y);   { again once mapped: GDK places a new window itself }
 end;
 
 end.

@@ -1,5 +1,8 @@
 # GTK4 WSDialogs Runtime Validation
 
+> **Status 2026-12-30: history.** The findings below are as of the date they were written and are kept as history. For the present state see `TODO.md` and `PLAN_GTK4_TEST_MATRIX.md` in the repository root.
+> Fixed since: preview text (`6afdf0a`), and the P12-i bundle of `PLAN_GTK4_PARITY_FIXES.md` (`39c35ac`).
+
 Rollback point: recorded in repository history before the broader LCL widgetset audit work; no implementation files are changed by this validation pass.
 
 ## Scope

@@ -1,0 +1,46 @@
+FOCUS enter A
+STATE A 0080 -> 40a0
+ROOT focus -> A
+STATE E 0080 -> 0082
+--- click1 on entry E (focus)
+STATE E 0082 -> 0083
+EV win press btn=1 state=0000 pos=60,165
+EV E press btn=1 state=0000 pos=60,165
+FOCUS leave A
+STATE A 40a0 -> 0080
+FOCUS enter E
+STATE E 0083 -> 4083
+ROOT focus -> GtkText
+STATE E 4083 -> 4082
+EV win release btn=1 state=0100 pos=60,165
+EV E release btn=1 state=0100 pos=60,165
+--- click8 on E
+STATE E 4082 -> 4083
+EV win press btn=8 state=0000 pos=60,165
+EV E press btn=8 state=0000 pos=60,165
+STATE E 4083 -> 4082
+EV win release btn=8 state=0000 pos=60,165
+EV E release btn=8 state=0000 pos=60,165
+STATE A 0080 -> 0088
+STATE E 4082 -> 4088
+STATE E 4088 -> 0088
+ROOT focus -> (null)
+STATE A 0088 -> 0080
+STATE E 0088 -> 0080
+FIX sens toggled on win
+STATE E 0080 -> 0088
+STATE E 0088 -> 0080
+FIX sens toggled on E
+
+(grab:2671688): Gtk-WARNING **: 01:49:23.964: GtkText - did not receive a focus-out event.
+If you handle this event, you must return
+GDK_EVENT_PROPAGATE so the default handler
+gets the event as well
+--- type c
+--- click1 on button C
+EV win press btn=1 state=0000 pos=470,40
+EV C press btn=1 state=0000 pos=470,40
+ROOT focus -> C
+EV win release btn=1 state=0100 pos=470,40
+EV C release btn=1 state=0100 pos=470,40
+CLICKED button C

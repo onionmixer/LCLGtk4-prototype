@@ -35,7 +35,7 @@ uses
   LazLoggerBase, LazTracer,
   Controls, Forms, Graphics, GraphUtil, IntfGraphics, StdCtrls, ComCtrls, Themes,
   LazGtk4, LazGdk4, LazGlib2, LazGObject2, LazCairo1, LazPango1, LazGio2,
-  LazGdkPixbuf2, LazGtk4_Compat, LazGsk4,
+  LazGdkPixbuf2, LazGtk4_Compat, LazGsk4, LazPangoCairo1,
   gtk4widgets, gtk4objects, gtk4procs, gtk4boxes;
 
 type
@@ -45,6 +45,9 @@ type
   TGtkITimerInfo = record
     TimerHandle: guint;        // the gtk handle for this timer
     TimerFunc  : TWSTimerProc; // owner function to handle timer
+    Pass       : QWord;        // the pass (Gtk4DrainMainContext) it has fired in or was made in
+    Held       : Boolean;      // was due again in that pass or round: fires after it
+    Round      : QWord;        // the same for loops without passes (Gtk4TimerRound)
   end;
 
   { Software caret info — one caret per application (WinAPI model) }
@@ -105,6 +108,7 @@ type
     FCaret: TGtk4CaretInfo;
     FDockImage: PGtkWidget;
     FStayOnTopList: TFPList;
+    FStayOnTopSuspend: Integer; // AppRemoveStayOnTopFlags calls not yet restored
     // tmp
     cssProvider:PGtkCssProvider;
     FLclCssProvider: PGtkCssProvider;
@@ -149,6 +153,7 @@ type
     procedure AppSetTitle(const ATitle: string); override;
     function AppRemoveStayOnTopFlags(const ASystemTopAlso: Boolean = False): Boolean; override;
     function AppRestoreStayOnTopFlags(const ASystemTopAlso: Boolean = False): Boolean; override;
+    function StayOnTopSuspended: Boolean;
 
     function CreateStandardCursor(ACursor: SmallInt): HCURSOR; override;
 
@@ -182,6 +187,8 @@ var
 
 function Gtk4WidgetFromGtkWidget(const AWidget: PGtkWidget): TGtk4Widget;
 function HwndFromGtkWidget(AWidget: PGtkWidget): HWND;
+{ Dispatches what is pending, at most AMax times; every LCL timer fires at most once. }
+procedure Gtk4DrainMainContext(AMax: Integer);
 
 implementation
 

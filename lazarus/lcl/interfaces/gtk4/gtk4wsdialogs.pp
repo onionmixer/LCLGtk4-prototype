@@ -1261,6 +1261,29 @@ begin
       gtk_native_dialog_set_transient_for(PGtkNativeDialog(Dlg.Widget),
         PGtkWindow(TGtk4Widget(ActiveHandle).Widget));
     gtk_native_dialog_show(PGtkNativeDialog(Dlg.Widget));
+    { OnShow. The native dialog has no 'realize' to hang this on (it is not a
+      widget), and QueryWSEventCapabilities says the widgetset does it. The
+      handler is user code and may close the dialog. }
+    try
+      ACommonDialog.DoShow;
+    except
+      { Leave no dialog behind that nothing waits for: TCommonDialog.Execute
+        does not get to its Close when DoExecute raises. }
+      if ACommonDialog.HandleAllocated then
+      begin
+        DestroyHandle(ACommonDialog);
+        ACommonDialog.Handle := 0;
+      end;
+      raise;
+    end;
+    if not ACommonDialog.HandleAllocated then
+    begin
+      { closed from OnShow: no response will come, and TCommonDialog.DoExecute
+        waits for a choice }
+      if ACommonDialog.UserChoice = mrNone then
+        ACommonDialog.UserChoice := mrCancel;
+      exit;
+    end;
     { Run the wait loop here instead of leaving it to TCommonDialog.DoExecute.
       GtkFileChooserNative hides itself after emitting 'response', but the
       DoExecute veto flow assumes the dialog outlives the check: when
@@ -1293,6 +1316,10 @@ begin
         break;
       Application.HandleMessage;
     until False;
+    { closed by the program while it was open (TCommonDialog.Close): there is
+      no dialog left to answer, and TCommonDialog.DoExecute waits for a choice }
+    if (not ACommonDialog.HandleAllocated) and (ACommonDialog.UserChoice = mrNone) then
+      ACommonDialog.UserChoice := mrCancel;
     exit;
   end;
 
@@ -1335,8 +1362,6 @@ end;
 
 class procedure TGtk4WSCommonDialog.DestroyHandle(
   const ACommonDialog: TCommonDialog);
-var
-  DrainCount: Integer;
 begin
   if ACommonDialog.HandleAllocated then
   begin
@@ -1348,12 +1373,7 @@ begin
       inside g_main_context_dispatch. Let the queued callbacks finish against the
       still-live dialog before destroying it. Bounded so a self-refilling queue
       can't spin forever. }
-    DrainCount := 0;
-    while (g_main_context_pending(nil)) and (DrainCount < 100) do
-    begin
-      g_main_context_iteration(nil, False);
-      Inc(DrainCount);
-    end;
+    Gtk4DrainMainContext(100);
     TGtk4Dialog(ACommonDialog.Handle).Free;
   end;
 end;
